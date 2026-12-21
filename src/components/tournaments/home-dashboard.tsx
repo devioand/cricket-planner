@@ -1,8 +1,8 @@
 "use client";
 
-import { Box, Heading, HStack, Text, VStack } from "@chakra-ui/react";
+import { Box, Grid, Heading, HStack, Text, VStack } from "@chakra-ui/react";
 import Link from "next/link";
-import { LuPlay, LuSwords } from "react-icons/lu";
+import { LuPlay, LuSwords, LuTimer } from "react-icons/lu";
 import { Button } from "@/components/ui/button";
 import { TournamentCard } from "@/components/tournaments/tournament-card";
 import type { TournamentSummary } from "@/lib/repositories/tournament-repository";
@@ -38,17 +38,27 @@ export function HomeDashboard({
   return (
     <Box p={{ base: 4, md: 8 }} maxW="600px" mx="auto" w="full">
       <VStack gap={6} align="stretch">
-        {/* The front door: play now, or the belt format. */}
+        {/* The front door: play now, or one of the quick fun formats. */}
         <VStack gap={3} align="stretch">
           <StartPlaying />
-          <Link href="/belt/new" style={{ textDecoration: "none" }}>
-            <Button variant="outline" colorPalette="brand" w="full" size="lg">
-              <HStack gap={2}>
-                <LuSwords />
-                <Text>Hold the Belt</Text>
-              </HStack>
-            </Button>
-          </Link>
+          <Grid templateColumns="repeat(2, minmax(0, 1fr))" gap={3}>
+            <Link href="/belt/new" style={{ textDecoration: "none" }}>
+              <Button variant="outline" colorPalette="brand" w="full" size="lg">
+                <HStack gap={2}>
+                  <LuSwords />
+                  <Text>Hold the Belt</Text>
+                </HStack>
+              </Button>
+            </Link>
+            <Link href="/crease/new" style={{ textDecoration: "none" }}>
+              <Button variant="outline" colorPalette="brand" w="full" size="lg">
+                <HStack gap={2}>
+                  <LuTimer />
+                  <Text>Hold the Crease</Text>
+                </HStack>
+              </Button>
+            </Link>
+          </Grid>
         </VStack>
 
         {upcoming.length > 0 && (
