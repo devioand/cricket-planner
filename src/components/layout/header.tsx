@@ -30,6 +30,8 @@ export function Header() {
   // Inside a tournament, the tournament's own app bar takes over the top space
   // (name, progress, sync + the theme toggle), so the generic nav is hidden.
   if (pathname.startsWith("/tournament/round-robin/")) return null;
+  // Hold the Crease is a full-screen, floodlit game mode with its own bars.
+  if (pathname.startsWith("/crease/")) return null;
 
   const handleSignOut = async () => {
     await authClient.signOut();

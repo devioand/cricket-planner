@@ -44,6 +44,7 @@ export function useNavVisible() {
   const { data: session, isPending } = useSession();
 
   if (pathname.startsWith("/tournament/round-robin/")) return false;
+  if (pathname.startsWith("/crease/")) return false;
   if (pathname === "/login" || pathname === "/signup") return false;
   return !isPending && !!session;
 }
