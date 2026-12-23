@@ -17,10 +17,14 @@
 // CONCURRENTLY. A file that changed after being applied is flagged (hash drift)
 // — add a new migration instead of editing an old one.
 
+import net from "node:net";
 import { readdir, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import pg from "pg";
+
+// Node gives each address of a host 250ms to answer, which a slow network misses.
+net.setDefaultAutoSelectFamilyAttemptTimeout(3000);
 
 const { Pool } = pg;
 
