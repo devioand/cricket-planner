@@ -96,3 +96,9 @@ describe("pruneAssignment", () => {
     expect(pruneAssignment(assign, ["Asad", "Usman"])).toBe(assign);
   });
 });
+
+it("splits an odd group into a set number of sides", () => {
+  expect(teamPlan(3, 1, "bigger", 2)).toEqual({ caps: [2, 1], benchCap: 0 });
+  expect(teamPlan(3, 1, "sitout", 2)).toEqual({ caps: [1, 1], benchCap: 1 });
+  expect(teamPlan(7, 3, "bigger", 2)).toEqual({ caps: [4, 3], benchCap: 0 });
+});

@@ -1,10 +1,12 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Archivo, Rubik } from "next/font/google";
 import NextTopLoader from "nextjs-toploader";
 import { Provider } from "@/components/ui/provider";
 import { Header } from "@/components/layout/header";
 import { BottomNav } from "@/components/layout/bottom-nav";
 import { Toaster } from "@/components/ui/toaster";
+import { ServiceWorker } from "@/components/brand/service-worker";
+import { BRAND } from "@/lib/brand";
 
 const rubik = Rubik({
   variable: "--font-rubik",
@@ -19,8 +21,22 @@ const archivo = Archivo({
 });
 
 export const metadata: Metadata = {
-  title: "CricMatrix",
-  description: "CricMatrix — plan and run cricket tournaments.",
+  metadataBase: new URL(BRAND.url),
+  applicationName: BRAND.name,
+  title: BRAND.name,
+  description: BRAND.description,
+  appleWebApp: { capable: true, title: BRAND.name, statusBarStyle: "default" },
+  // Scores and overs like 12.4 aren't phone numbers.
+  formatDetection: { telephone: false },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  // Lets env(safe-area-inset-*) report real values, so bottom bars clear the
+  // iPhone home bar.
+  viewportFit: "cover",
+  themeColor: "#2B0B13",
 };
 
 export default function RootLayout({
@@ -37,10 +53,10 @@ export default function RootLayout({
       <body>
         {/* Thin progress bar shown during route/page navigations. */}
         <NextTopLoader
-          color="#9E2B44"
+          color="#DFB958"
           height={3}
           showSpinner={false}
-          shadow="0 0 10px #9E2B44, 0 0 5px #9E2B44"
+          shadow="0 0 10px #DFB958, 0 0 5px #DFB958"
         />
         <Provider>
           <Toaster />
@@ -48,6 +64,7 @@ export default function RootLayout({
           {children}
           <BottomNav />
         </Provider>
+        <ServiceWorker />
       </body>
     </html>
   );

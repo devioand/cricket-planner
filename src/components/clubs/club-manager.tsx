@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useOptimistic, useState, useTransition } from "react";
+import { unstable_rethrow } from "next/navigation";
 import {
   Box,
   Card,
@@ -12,6 +12,7 @@ import {
   Input,
   Menu,
   Portal,
+  Spinner,
   Text,
   VStack,
   Wrap,
@@ -25,12 +26,12 @@ import {
   LuPencil,
   LuPlus,
   LuTrash2,
-  LuTrophy,
   LuUsers,
   LuUserPlus,
   LuCheck,
 } from "react-icons/lu";
 import { Button } from "@/components/ui/button";
+import { toaster } from "@/components/ui/toaster";
 import { MAX_PLAYER_NAME_LENGTH } from "@/lib/clubs/types";
 import type {
   ClubPlayer,
@@ -41,6 +42,12 @@ import type {
 import * as actions from "@/app/club/actions";
 
 const DEVICE_KEY = "cricket-planner:club";
+const NO_SIGNAL = "Couldn’t save that. Check your signal and try again.";
+
+function noSignal(e: unknown) {
+  unstable_rethrow(e); // a move to another page isn't a failure
+  toaster.create({ type: "error", title: NO_SIGNAL });
+}
 
 export function ClubManager({
   active,
@@ -64,12 +71,18 @@ function ClubBody({
   clubs: ClubSummary[];
   roster: RosterPerson[];
 }) {
-  const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-  const run = (fn: () => Promise<unknown>) =>
+  const [, startTransition] = useTransition();
+  // Both let go by themselves once the updated club is on screen.
+  const [working, setWorking] = useOptimistic<string | null>(null);
+  const [adding, showAdding] = useOptimistic<string[], string>([], (names, name) => [...names, name]);
+  const run = (key: string, fn: () => Promise<unknown>) =>
     startTransition(async () => {
-      await fn();
-      router.refresh();
+      setWorking(key);
+      try {
+        await fn();
+      } catch (e) {
+        noSignal(e);
+      }
     });
 
   const [draft, setDraft] = useState("");
@@ -102,11 +115,15 @@ function ClubBody({
     setDraft(""); // clear immediately so names can be typed in a run
     setError(null);
     startTransition(async () => {
-      const res = await actions.addPlayerAction(active.id, name);
-      if (!res.ok) {
-        setError(res.error === "duplicate" ? `${name} is already in the club` : "Couldn't add");
+      showAdding(name);
+      try {
+        const res = await actions.addPlayerAction(active.id, name);
+        if (!res.ok) {
+          setError(res.error === "duplicate" ? `${name} is already in the club` : "Couldn’t add");
+        }
+      } catch (e) {
+        noSignal(e);
       }
-      router.refresh();
     });
   };
 
@@ -121,7 +138,7 @@ function ClubBody({
     : [];
 
   return (
-    <VStack align="stretch" gap={6} opacity={isPending ? 0.7 : 1} transition="opacity 0.15s">
+    <VStack align="stretch" gap={6}>
       {/* Club switcher — every club as a chip, plus New. */}
       <Wrap gap={2}>
         {clubs.map((c) => {
@@ -130,21 +147,22 @@ function ClubBody({
             <WrapItem key={c.id}>
               <Box
                 as="button"
-                onClick={() => !on && run(() => actions.setActiveClubAction(c.id))}
+                onClick={() => !on && !working && run(c.id, () => actions.setActiveClubAction(c.id))}
+                aria-busy={working === c.id}
                 aria-pressed={on}
-                h="36px"
-                px={3.5}
+                h="44px"
+                px={4}
                 borderRadius="full"
                 borderWidth="1px"
                 display="flex"
                 alignItems="center"
                 gap={1.5}
-                bg={on ? "brand.500" : "card.bg"}
-                color={on ? "white" : "fg.default"}
-                borderColor={on ? "brand.500" : "card.border"}
+                bg={on ? "brand.solid" : "card.bg"}
+                color={on ? "brand.contrast" : "fg.default"}
+                borderColor={on ? "brand.solid" : "card.border"}
                 _hover={on ? {} : { borderColor: "brand.300" }}
               >
-                {on && <LuCheck size={14} />}
+                {working === c.id ? <Spinner size="xs" /> : on && <LuCheck size={14} />}
                 <Text fontSize="sm" fontWeight="medium">
                   {c.name}
                 </Text>
@@ -156,8 +174,8 @@ function ClubBody({
           <Box
             as="button"
             onClick={() => setCreating(true)}
-            h="36px"
-            px={3.5}
+            h="44px"
+            px={4}
             borderRadius="full"
             borderWidth="1px"
             borderStyle="dashed"
@@ -208,7 +226,7 @@ function ClubBody({
                 </Menu.Item>
                 <Menu.Item
                   value="delete"
-                  color={{ base: "red.600", _dark: "red.300" }}
+                  color="red.300"
                   onClick={() => setDeleting(true)}
                 >
                   <LuTrash2 />
@@ -247,15 +265,15 @@ function ClubBody({
             _placeholder={{ color: "fg.placeholder" }}
             _focus={{
               borderColor: "input.focusBorder",
-              boxShadow: "0 0 0 1px var(--colors-input-focus-border)",
+              boxShadow: "0 0 0 1px var(--chakra-colors-input-focus-border)",
             }}
           />
           <Button colorPalette="brand" size="lg" h="48px" px={6} onClick={() => addPlayer()} disabled={!draft.trim()}>
             Add
           </Button>
         </HStack>
-        <Text fontSize="xs" color={error ? "red.500" : "fg.muted"} mt={1.5}>
-          {error ?? "Press Enter to add another — no account needed."}
+        <Text fontSize="xs" color={error ? "red.300" : "fg.muted"} mt={1.5}>
+          {error ?? "Press Enter to add another. They don’t need an account."}
         </Text>
 
         {suggestions.length > 0 && (
@@ -301,19 +319,27 @@ function ClubBody({
         )}
       </Box>
 
-      {active.players.length === 0 ? (
+      {active.players.length === 0 && adding.length === 0 ? (
         <EmptyPlayers
           deviceCount={devicePlayers.length}
-          onImport={() => run(() => actions.importPlayersAction(active.id, devicePlayers))}
+          importing={working === "import"}
+          onImport={() => run("import", () => actions.importPlayersAction(active.id, devicePlayers))}
         />
       ) : (
         <VStack align="stretch" gap={2}>
+          {adding.map((name, i) => (
+            <HStack key={`${name}-${i}`} gap={3} px={4} minH="56px" borderRadius="lg" borderWidth="1px" borderColor="card.border" color="fg.muted" role="status">
+              <Spinner size="sm" />
+              <Text truncate>Adding {name}</Text>
+            </HStack>
+          ))}
           {active.players.map((p) => (
             <PlayerRow
               key={p.id}
               player={p}
               onEdit={() => setEditing(p)}
-              onDelete={() => run(() => actions.removePlayerAction(p.id))}
+              removing={working === p.id}
+              onDelete={() => run(p.id, () => actions.removePlayerAction(p.id))}
             />
           ))}
         </VStack>
@@ -373,10 +399,12 @@ function ClubBody({
 
 function PlayerRow({
   player,
+  removing,
   onEdit,
   onDelete,
 }: {
   player: ClubPlayer;
+  removing: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -405,10 +433,10 @@ function PlayerRow({
             )}
           </VStack>
           <HStack gap={1}>
-            <IconButton aria-label={`Edit ${player.name}`} size="sm" variant="ghost" colorPalette="brand" onClick={onEdit}>
+            <IconButton aria-label={`Edit ${player.name}`} minW="44px" h="44px" variant="ghost" colorPalette="brand" onClick={onEdit}>
               <LuPencil />
             </IconButton>
-            <IconButton aria-label={`Remove ${player.name}`} size="sm" variant="ghost" colorPalette="red" onClick={onDelete}>
+            <IconButton aria-label={`Remove ${player.name}`} minW="44px" h="44px" variant="ghost" colorPalette="red" loading={removing} onClick={onDelete}>
               <LuTrash2 />
             </IconButton>
           </HStack>
@@ -418,17 +446,25 @@ function PlayerRow({
   );
 }
 
-function EmptyPlayers({ deviceCount, onImport }: { deviceCount: number; onImport: () => void }) {
+function EmptyPlayers({
+  deviceCount,
+  importing,
+  onImport,
+}: {
+  deviceCount: number;
+  importing: boolean;
+  onImport: () => void;
+}) {
   return (
     <VStack gap={3} py={10} textAlign="center" borderRadius="xl" borderWidth="1px" borderStyle="dashed" borderColor="border.default">
       <Box fontSize="3xl" color="fg.muted" opacity={0.6}>
         <LuUsers />
       </Box>
       <Text fontSize="sm" color="fg.muted" maxW="280px">
-        Add everyone you play with. You only type each name once — after that you just tap them.
+        Add everyone you play with. You only type each name once. After that you just tap them.
       </Text>
       {deviceCount > 0 && (
-        <Button variant="outline" colorPalette="brand" size="sm" onClick={onImport}>
+        <Button variant="outline" colorPalette="brand" h="44px" loading={importing} loadingText="Importing" onClick={onImport}>
           Import {deviceCount} from this device
         </Button>
       )}
@@ -441,17 +477,12 @@ function ClubExplainer() {
     {
       icon: LuUsers,
       title: "Save your players once",
-      body: "Add everyone you play with — next time you just tap who showed up instead of typing names.",
-    },
-    {
-      icon: LuTrophy,
-      title: "Trophies & records pile up",
-      body: "Every win, champion and rivalry collects under the club, so your group's history is in one place.",
+      body: "Add everyone you play with. Next time you just tap who showed up instead of typing names.",
     },
     {
       icon: LuLayers,
       title: "Have more than one",
-      body: "A club per crew — office team, neighbourhood crew — each with its own players and trophies.",
+      body: "One for the office, one for the neighbourhood, each with its own players.",
     },
   ];
   return (
@@ -472,7 +503,7 @@ function ClubExplainer() {
         </HStack>
       ))}
       <Text fontSize="xs" color="fg.subtle">
-        Name it after your group — like <Text as="span" fontStyle="italic">Solo Premier League</Text> or{" "}
+        Name it after your group, like <Text as="span" fontStyle="italic">Solo Premier League</Text> or{" "}
         <Text as="span" fontStyle="italic">Office Cricket</Text>.
       </Text>
     </VStack>
@@ -517,14 +548,16 @@ function HowClubsWork() {
 }
 
 function CreateFirstClub() {
-  const router = useRouter();
   const [busy, startTransition] = useTransition();
   const [name, setName] = useState("");
   const onCreate = (n: string) => {
     if (!n.trim()) return;
     startTransition(async () => {
-      await actions.createClubAction(n);
-      router.refresh();
+      try {
+        await actions.createClubAction(n);
+      } catch (e) {
+        noSignal(e);
+      }
     });
   };
   return (
@@ -534,7 +567,7 @@ function CreateFirstClub() {
           Start your club
         </Text>
         <Text fontSize="sm" color="fg.muted">
-          A club is just the group you play with — your regular crew.
+          A club is just the group you play with.
         </Text>
       </VStack>
 
@@ -555,7 +588,7 @@ function CreateFirstClub() {
         bg="input.bg"
         borderColor="input.border"
         _placeholder={{ color: "fg.placeholder" }}
-        _focus={{ borderColor: "input.focusBorder", boxShadow: "0 0 0 1px var(--colors-input-focus-border)" }}
+        _focus={{ borderColor: "input.focusBorder", boxShadow: "0 0 0 1px var(--chakra-colors-input-focus-border)" }}
       />
       <Button colorPalette="brand" size="lg" h="48px" w="full" loading={busy} disabled={!name.trim()} onClick={() => onCreate(name)}>
         Create club
@@ -587,7 +620,6 @@ function NameDialog({
   const [touched, setTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const router = useRouter();
 
   const current = touched ? value : initial;
 
@@ -601,14 +633,15 @@ function NameDialog({
     const name = current.trim();
     if (!name || name.length > maxLength || busy) return;
     setBusy(true);
-    const res = await onSubmit(name);
-    setBusy(false);
+    const res = await onSubmit(name).catch((e) => {
+      unstable_rethrow(e);
+      return { ok: false, error: NO_SIGNAL };
+    }).finally(() => setBusy(false));
     if (!res.ok) {
       setError(res.error ?? "That name can't be used");
       return;
     }
     close();
-    router.refresh();
   };
 
   return (
@@ -646,10 +679,10 @@ function NameDialog({
                     autoFocus
                     bg="input.bg"
                     borderColor="input.border"
-                    _focus={{ borderColor: "input.focusBorder", boxShadow: "0 0 0 1px var(--colors-input-focus-border)" }}
+                    _focus={{ borderColor: "input.focusBorder", boxShadow: "0 0 0 1px var(--chakra-colors-input-focus-border)" }}
                   />
                   {error && (
-                    <Text fontSize="xs" color="red.500" mt={1}>
+                    <Text fontSize="xs" color="red.300" mt={1}>
                       {error}
                     </Text>
                   )}
@@ -683,7 +716,6 @@ function ConfirmDelete({
   onConfirm: () => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
-  const router = useRouter();
   return (
     <Dialog.Root open={open} onOpenChange={(e) => !e.open && !busy && onClose()}>
       <Portal>
@@ -706,10 +738,14 @@ function ConfirmDelete({
                     loading={busy}
                     onClick={async () => {
                       setBusy(true);
-                      await onConfirm();
-                      setBusy(false);
-                      onClose();
-                      router.refresh();
+                      try {
+                        await onConfirm();
+                        onClose();
+                      } catch (e) {
+                        noSignal(e);
+                      } finally {
+                        setBusy(false);
+                      }
                     }}
                   >
                     Delete

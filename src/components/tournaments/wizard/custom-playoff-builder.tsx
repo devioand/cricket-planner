@@ -231,12 +231,12 @@ export function CustomPlayoffBuilder({
                   transition="all 0.12s"
                   borderColor={
                     match.isFinal
-                      ? { base: "gold.400", _dark: "gold.500" }
+                      ? "gold.500"
                       : "border.default"
                   }
                   bg={
                     match.isFinal
-                      ? { base: "gold.400", _dark: "gold.500" }
+                      ? "gold.500"
                       : "card.bg"
                   }
                   color={match.isFinal ? "gold.950" : "fg.muted"}
@@ -266,8 +266,8 @@ export function CustomPlayoffBuilder({
           borderRadius="lg"
           borderWidth="1px"
           borderStyle="dashed"
-          borderColor={{ base: "brand.300", _dark: "brand.700" }}
-          bg={{ base: "brand.50", _dark: "brand.950" }}
+          borderColor="brand.700"
+          bg={"bg.selected"}
           color="brand.fg"
           fontSize="sm"
           fontWeight="semibold"
@@ -275,7 +275,7 @@ export function CustomPlayoffBuilder({
           transition="all 0.15s"
           _hover={{
             borderColor: "brand.400",
-            bg: { base: "brand.100", _dark: "brand.900" },
+            bg: "brand.900",
           }}
         >
           <LuPlus size={16} />
@@ -287,12 +287,12 @@ export function CustomPlayoffBuilder({
       {!validation.valid && (
         <Card.Root
           borderWidth={1}
-          borderColor={{ base: "red.200", _dark: "red.800" }}
-          bg={{ base: "red.50", _dark: "red.950" }}
+          borderColor="red.800"
+          bg="red.950"
         >
           <Card.Body p={3}>
             <VStack align="stretch" gap={1.5}>
-              <HStack gap={2} color={{ base: "red.600", _dark: "red.300" }}>
+              <HStack gap={2} color="red.300">
                 <LuTriangleAlert size={16} />
                 <Text fontSize="sm" fontWeight="medium">
                   Fix these to continue
@@ -302,7 +302,7 @@ export function CustomPlayoffBuilder({
                 <Text
                   key={i}
                   fontSize="xs"
-                  color={{ base: "red.700", _dark: "red.200" }}
+                  color="red.200"
                   pl={6}
                 >
                   • {err}
@@ -451,10 +451,10 @@ function Chip({
       fontWeight="medium"
       cursor="pointer"
       transition="all 0.12s"
-      borderColor={active ? "colorPalette.500" : "border.default"}
-      bg={active ? "colorPalette.500" : "card.bg"}
-      color={active ? "white" : "fg.default"}
-      _hover={active ? {} : { borderColor: "colorPalette.300" }}
+      borderColor={active ? "colorPalette.solid" : "border.default"}
+      bg={active ? "colorPalette.solid" : "card.bg"}
+      color={active ? "brand.contrast" : "fg.default"}
+      _hover={active ? {} : { borderColor: "colorPalette.solid" }}
     >
       {children}
     </Box>

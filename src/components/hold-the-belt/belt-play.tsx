@@ -1,25 +1,59 @@
 "use client";
 
+import { Box, chakra, HStack, Text, VStack } from "@chakra-ui/react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { LuCrown, LuPlay, LuShare2, LuSwords, LuUndo2 } from "react-icons/lu";
 import {
-  Badge,
-  Box,
-  Heading,
-  HStack,
-  Text,
-  VStack,
-} from "@chakra-ui/react";
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
-import { useRouter } from "next/navigation";
-import { LuRotateCcw, LuSwords } from "react-icons/lu";
-import { Button } from "@/components/ui/button";
-import { TrophyBadge } from "@/components/trophies/trophy-badge";
+  deleteBeltGameAction,
+  getBeltGameAction,
+  saveBeltGameAction,
+} from "@/app/belt/actions";
+import {
+  C,
+  CreaseFooter,
+  CreaseScreen,
+  Eyebrow,
+  fillFor,
+  HEADING_FONT,
+  Initials,
+} from "@/components/hold-the-crease/crease-theme";
+import {
+  BigTitle,
+  BusyLabel,
+  DeleteGame,
+  HomeButton,
+  plural,
+  PrimaryButton,
+  PrimaryLink,
+  QuietLink,
+  Section,
+  useGo,
+} from "@/components/quick-game/kit";
+import { GameLoading } from "@/components/quick-game/loading";
+import {
+  nextPaint,
+  nodeToPng,
+  shareOrDownloadImage,
+  slugify,
+} from "@/components/tournaments/share/capture";
+import { toaster } from "@/components/ui/toaster";
 import { BeltStore } from "@/lib/hold-the-belt/belt-store";
+import { deriveView, projectChampion } from "@/lib/hold-the-belt/engine";
 import {
-  deriveView,
-  guaranteedChampion,
-  projectChampion,
-} from "@/lib/hold-the-belt/engine";
+  type BrokenRecord,
+  championOf,
+  deriveReigns,
+  finishedAt,
+} from "@/lib/hold-the-belt/records";
 import type { BeltSession, BeltStanding } from "@/lib/hold-the-belt/types";
+import { BeltArt } from "./belt-art";
+import { BeltShareCard } from "./belt-share-card";
+
+const Btn = chakra("button");
+/** After this long a result is history: no undo, no playing on. */
+const FRESH_MS = 10 * 60_000;
+/** A second tap this soon is a double tap, not another game. */
+const DOUBLE_TAP_MS = 450;
 
 export function BeltPlay({ id }: { id: string }) {
   const [store, setStore] = useState<BeltStore | null>(null);
@@ -27,13 +61,28 @@ export function BeltPlay({ id }: { id: string }) {
 
   useEffect(() => {
     const session = BeltStore.load(id);
-    if (session) setStore(new BeltStore(session));
-    else setNotFound(true);
+    if (session) {
+      setStore(new BeltStore(session));
+      return;
+    }
+    // Not on this phone: it may be a finished game saved from another one.
+    let cancelled = false;
+    getBeltGameAction(id)
+      .catch(() => null)
+      .then((remote) => {
+        if (cancelled) return;
+        if (!remote) return setNotFound(true);
+        BeltStore.markSynced(remote.id);
+        setStore(new BeltStore(remote));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   if (notFound) return <BeltMissing />;
-  if (!store) return null; // brief; localStorage read is synchronous on mount
-  return <BeltPlayInner store={store} />;
+  if (!store) return <GameLoading />;
+  return <BeltPlayInner key={store.getSnapshot().id} store={store} />;
 }
 
 function BeltPlayInner({ store }: { store: BeltStore }) {
@@ -42,515 +91,559 @@ function BeltPlayInner({ store }: { store: BeltStore }) {
     store.getSnapshot,
     store.getSnapshot,
   );
-  const [playingOut, setPlayingOut] = useState(false);
-  const view = deriveView(session);
+  const [playingOn, setPlayingOn] = useState(false);
+  const champion = championOf(session);
+  const settled = deriveView(session).champion !== null;
 
-  // Literal finish (streak reached / cap played out).
-  if (view.champion) {
+  if (champion && (settled || !playingOn))
     return (
-      <BeltChampion
-        champion={view.champion}
-        reason={view.champReason ?? "cap"}
+      <Champion
+        // A changed log is a different result: save and celebrate it afresh.
+        key={session.results.length}
+        champion={champion}
         session={session}
         store={store}
+        onPlayOn={settled ? undefined : () => setPlayingOn(true)}
       />
     );
-  }
-
-  // Early clinch: the remaining games can't change the winner — skip the dead
-  // rubber and crown now (unless the crew chooses to play it out).
-  const clinched = guaranteedChampion(session);
-  if (clinched && !playingOut) {
-    return (
-      <BeltChampion
-        champion={clinched}
-        reason="clinched"
-        session={session}
-        store={store}
-        gamesSkipped={view.gamesLeft}
-        onPlayOut={() => setPlayingOut(true)}
-      />
-    );
-  }
-
-  // Exact projection for a decisive game (holder's match point or the cap game).
-  const ifHolderWins = view.holder
-    ? projectChampion(session, view.holder)
-    : null;
-  const ifChallengerWins = view.challenger
-    ? projectChampion(session, view.challenger)
-    : null;
-  const decisive = Boolean(ifHolderWins || ifChallengerWins);
-
-  return (
-    <Box p={{ base: 4, md: 8 }} maxW="600px" mx="auto" w="full">
-      <VStack align="stretch" gap={6}>
-        {/* Header */}
-        <VStack align="stretch" gap={1}>
-          <Heading size={{ base: "lg", md: "xl" }}>{session.name}</Heading>
-          <Text fontSize="sm" color="fg.muted">
-            First to {session.targetStreak} in a row takes the belt ·{" "}
-            {view.gamesLeft} game{view.gamesLeft === 1 ? "" : "s"} left before
-            the cap
-          </Text>
-        </VStack>
-
-        {/* Arena */}
-        {view.holder && view.challenger ? (
-          <VStack align="stretch" gap={4}>
-            <HolderCard
-              name={view.holder}
-              streak={view.streak}
-              target={session.targetStreak}
-            />
-
-            <HStack justify="center" gap={3} color="fg.muted">
-              <Box flex="1" h="1px" bg="border.default" />
-              <Text fontSize="xs" fontWeight="bold" letterSpacing="0.1em">
-                VS
-              </Text>
-              <Box flex="1" h="1px" bg="border.default" />
-            </HStack>
-
-            <ChallengerCard name={view.challenger} />
-
-            {decisive && (
-              <OnTheLine
-                lastGame={view.gamesLeft === 1}
-                holder={view.holder}
-                challenger={view.challenger}
-                ifHolderWins={ifHolderWins}
-                ifChallengerWins={ifChallengerWins}
-              />
-            )}
-
-            {/* Who won */}
-            <VStack align="stretch" gap={2.5} pt={1}>
-              <Text
-                fontSize="xs"
-                fontWeight="semibold"
-                textTransform="uppercase"
-                letterSpacing="0.05em"
-                color="fg.muted"
-                textAlign="center"
-              >
-                Who won?
-              </Text>
-              <Button
-                onClick={() => store.recordWinner(view.holder!)}
-                colorPalette="yellow"
-                size="lg"
-                w="full"
-              >
-                🏆 {view.holder} defends
-              </Button>
-              <Button
-                onClick={() => store.recordWinner(view.challenger!)}
-                colorPalette="brand"
-                variant="outline"
-                size="lg"
-                w="full"
-              >
-                ⚔️ {view.challenger} takes it
-              </Button>
-            </VStack>
-          </VStack>
-        ) : (
-          <Text color="fg.muted">Not enough players to start.</Text>
-        )}
-
-        {/* On deck / queue */}
-        {view.queue.length > 0 && (
-          <Box>
-            <Text
-              fontSize="xs"
-              fontWeight="semibold"
-              textTransform="uppercase"
-              letterSpacing="0.05em"
-              color="fg.muted"
-              mb={2}
-            >
-              Up next
-            </Text>
-            <HStack gap={2} flexWrap="wrap">
-              {view.queue.map((p, i) => (
-                <Badge
-                  key={p}
-                  colorPalette={i === 0 ? "brand" : "gray"}
-                  variant={i === 0 ? "solid" : "subtle"}
-                  size="lg"
-                >
-                  {i === 0 ? "On deck: " : ""}
-                  {p}
-                </Badge>
-              ))}
-            </HStack>
-          </Box>
-        )}
-
-        {/* Live standings */}
-        {view.gamesPlayed > 0 && <Standings standings={view.standings} />}
-
-        {/* Footer: progress + undo */}
-        <HStack justify="space-between" pt={2}>
-          <Text fontSize="sm" color="fg.muted">
-            Game {view.gamesPlayed + 1} of up to {session.gameCap}
-          </Text>
-          {view.gamesPlayed > 0 && (
-            <Button
-              onClick={() => store.undo()}
-              variant="ghost"
-              size="sm"
-              colorPalette="gray"
-            >
-              <LuRotateCcw /> Undo
-            </Button>
-          )}
-        </HStack>
-      </VStack>
-    </Box>
-  );
+  return <Arena session={session} store={store} />;
 }
 
-function HolderCard({
-  name,
-  streak,
-  target,
-}: {
-  name: string;
-  streak: number;
-  target: number;
-}) {
-  const toWin = Math.max(0, target - streak);
+// ── Playing ──────────────────────────────────────────────────────────────────
+
+function Arena({ session, store }: { session: BeltSession; store: BeltStore }) {
+  const lastTap = useRef(0);
+  const view = deriveView(session);
+  const { holder, challenger, streak } = view;
+  const target = session.targetStreak;
+  const last = session.results[session.results.length - 1];
+  if (!holder || !challenger) return <BeltMissing />;
+
+  const won = (player: string) => {
+    if (Date.now() - lastTap.current < DOUBLE_TAP_MS) return;
+    lastTap.current = Date.now();
+    try {
+      navigator.vibrate?.(player === holder ? 40 : [60, 50, 120]);
+    } catch {
+      // unsupported
+    }
+    store.recordWinner(player);
+  };
+  const changedHands =
+    !!last && session.results.length > 1 &&
+    session.results[session.results.length - 2].winner !== last.winner;
+  const news = !last
+    ? `${holder} starts with the belt`
+    : changedHands
+      ? `${last.winner} took the belt from ${last.loser}`
+      : `${last.winner} beat ${last.loser}`;
+
+  // What a win would mean, spelled out only when it decides the whole game.
+  const stakes = (player: string) => {
+    const champ = projectChampion(session, player);
+    if (!champ) return null;
+    return champ === player ? "Win this and you’re champion" : `Win this and ${champ} is champion`;
+  };
+
   return (
-    <Box
-      p={5}
-      borderRadius="xl"
-      borderWidth="2px"
-      borderColor={{ base: "yellow.400", _dark: "yellow.600" }}
-      bg={{ base: "yellow.50", _dark: "yellow.950" }}
-    >
-      <VStack gap={3}>
-        <Badge colorPalette="yellow" variant="solid" size="sm">
-          🏆 Holds the belt
-        </Badge>
-        <Heading size="xl" textAlign="center" lineHeight="1.1">
-          {name}
-        </Heading>
-        <StreakDots streak={streak} target={target} />
-        <Text fontSize="sm" color="fg.muted">
-          {streak === 0
-            ? "Fresh belt — win to start a reign"
-            : toWin === 0
-              ? "Champion!"
-              : `${streak} in a row · ${toWin} more to win it`}
+    <CreaseScreen>
+      <HStack justify="space-between" minH="44px" pb={1}>
+        <HomeButton href="/belt" label="Hold the Belt home" />
+        <Eyebrow>
+          Game {view.gamesPlayed + 1} of {session.gameCap}
+        </Eyebrow>
+      </HStack>
+
+      <VStack gap={1} pt={3} pb={4} textAlign="center">
+        <BigTitle size="32px">Who won?</BigTitle>
+        <Text fontSize="15px" color={C.textMuted} role="status">
+          {news}
         </Text>
       </VStack>
-    </Box>
-  );
-}
 
-function ChallengerCard({ name }: { name: string }) {
-  return (
-    <Box
-      p={4}
-      borderRadius="xl"
-      borderWidth="1px"
-      borderColor="border.default"
-      bg="card.bg"
-    >
-      <VStack gap={1}>
-        <Badge colorPalette="brand" variant="subtle" size="sm">
-          <LuSwords /> Challenger
-        </Badge>
-        <Heading size="lg" textAlign="center" lineHeight="1.1">
-          {name}
-        </Heading>
+      <VStack align="stretch" gap={0} pb={6}>
+        <Btn
+          type="button"
+          key={`${holder}-${session.results.length}`}
+          onClick={() => won(holder)}
+          aria-label={`${holder} won`}
+          className="belt-in"
+          display="flex"
+          flexDirection="column"
+          alignItems="center"
+          gap={2}
+          px={4}
+          pt={5}
+          pb={8}
+          borderRadius="26px"
+          bg={C.gold}
+          color={C.ground}
+          cursor="pointer"
+          _active={{ transform: "scale(0.985)" }}
+        >
+          <HStack gap={2} fontSize="14px" fontWeight="600" color={C.goldInk}>
+            <LuCrown size={18} />
+            Has the belt
+          </HStack>
+          <PlayerName name={holder} />
+          <Pips won={streak} target={target} />
+          <Text fontSize="14px" fontWeight="500" color={C.goldInk}>
+            {stakes(holder) ??
+              (streak === 0
+                ? `${target} in a row to be champion`
+                : `${streak} in a row, ${target - streak} to go`)}
+          </Text>
+        </Btn>
+
+        <Box h={0} position="relative" zIndex={1}>
+          <Box
+            position="absolute"
+            left="50%"
+            top={0}
+            transform="translate(-50%, -50%)"
+            w="52px"
+            h="52px"
+            borderRadius="full"
+            bg={C.ground}
+            color={C.text}
+            display="grid"
+            placeItems="center"
+            aria-hidden="true"
+          >
+            <LuSwords size={24} />
+          </Box>
+        </Box>
+
+        <Btn
+          type="button"
+          onClick={() => won(challenger)}
+          aria-label={`${challenger} won`}
+          display="flex"
+          flexDirection="column"
+          alignItems="center"
+          gap={2}
+          mt={1.5}
+          px={4}
+          pt={9}
+          pb={5}
+          borderRadius="26px"
+          bg={C.lineStrong}
+          color={C.text}
+          cursor="pointer"
+          _active={{ transform: "scale(0.985)" }}
+        >
+          <PlayerName name={challenger} />
+          <Text fontSize="14px" fontWeight="500" color={C.textSoft}>
+            {stakes(challenger) ?? "Win this to take the belt"}
+          </Text>
+        </Btn>
       </VStack>
-    </Box>
+
+      <VStack align="stretch" gap={6} pb={6}>
+        <Section title="Next in line">
+          <HStack gap={2} wrap="wrap">
+            {view.queue.map((p, i) => (
+              <HStack
+                key={p}
+                gap={2}
+                h="44px"
+                pl="6px"
+                pr={4}
+                borderRadius="full"
+                bg={C.surface}
+                borderWidth="1px"
+                borderColor={i === 0 ? C.gold : C.line}
+                fontSize="15px"
+                minW={0}
+              >
+                <Initials name={p} fill={fillFor(session.players, p)} size={32} />
+                <Text truncate>{p}</Text>
+              </HStack>
+            ))}
+          </HStack>
+        </Section>
+
+        {view.gamesPlayed > 0 && (
+          <Section title="Standings" aside="Best run">
+            <Standings session={session} standings={view.standings} />
+          </Section>
+        )}
+      </VStack>
+
+      {view.gamesPlayed > 0 && (
+        <CreaseFooter>
+          <Btn
+            type="button"
+            onClick={() => store.undo()}
+            w="full"
+            h="52px"
+            borderRadius="16px"
+            borderWidth="1px"
+            borderColor={C.lineStrong}
+            bg={C.surface}
+            color={C.text}
+            fontSize="16px"
+            fontWeight="500"
+            display="flex"
+            alignItems="center"
+            justifyContent="center"
+            gap={2}
+            cursor="pointer"
+          >
+            <LuUndo2 size={18} />
+            Undo last result
+          </Btn>
+        </CreaseFooter>
+      )}
+      <style>{`
+        @keyframes beltIn { from { transform: translateY(14px) } to { transform: none } }
+        .belt-in { animation: beltIn .35s cubic-bezier(.2,.9,.3,1) }
+        @media (prefers-reduced-motion: reduce) { .belt-in { animation: none } }
+      `}</style>
+    </CreaseScreen>
   );
 }
 
-function StreakDots({ streak, target }: { streak: number; target: number }) {
+function PlayerName({ name }: { name: string }) {
   return (
-    <HStack gap={1.5}>
-      {Array.from({ length: target }).map((_, i) => (
+    <Text
+      as="span"
+      fontFamily={HEADING_FONT}
+      fontWeight="800"
+      fontSize={name.length > 10 ? "34px" : "46px"}
+      lineHeight="1"
+      letterSpacing="-0.03em"
+      lineClamp={2}
+      wordBreak="break-word"
+    >
+      {name}
+    </Text>
+  );
+}
+
+/** One crown per win still needed for the belt; filled as they come. */
+function Pips({ won, target }: { won: number; target: number }) {
+  return (
+    <HStack gap={2} py={1} aria-hidden="true">
+      {Array.from({ length: target }, (_, i) => (
         <Box
           key={i}
-          w="10px"
-          h="10px"
+          w="32px"
+          h="32px"
           borderRadius="full"
-          bg={
-            i < streak
-              ? { base: "yellow.500", _dark: "yellow.400" }
-              : "bg.emphasized"
-          }
-          transition="background 0.2s"
-        />
+          bg={i < won ? C.ground : "transparent"}
+          color={C.gold}
+          borderWidth="3px"
+          borderColor={i < won ? C.ground : C.goldDark}
+          display="grid"
+          placeItems="center"
+        >
+          {i < won && <LuCrown size={15} />}
+        </Box>
       ))}
     </HStack>
   );
 }
 
-function BeltChampion({
+function Standings({
+  session,
+  standings,
+}: {
+  session: BeltSession;
+  standings: BeltStanding[];
+}) {
+  return (
+    <VStack align="stretch" gap={0} borderRadius="18px" bg={C.surface} px={4}>
+      {standings.map((s, i) => (
+        <HStack key={s.player} gap={3} py={2.5} borderTopWidth={i ? "1px" : 0} borderColor={C.line}>
+          <Initials name={s.player} fill={fillFor(session.players, s.player)} size={36} />
+          <VStack align="start" gap={0} flex="1" minW={0}>
+            <Text fontSize="16px" fontWeight="500" truncate maxW="full">
+              {s.player}
+            </Text>
+            <Text fontSize="13px" color={C.textMuted}>
+              {plural(s.totalWins, "win")}
+              {s.isHolder ? ", has the belt" : ""}
+            </Text>
+          </VStack>
+          <Text fontFamily={HEADING_FONT} fontWeight="800" fontSize="20px" color={s.isLeader ? C.gold : C.text}>
+            {s.longestReign}
+          </Text>
+        </HStack>
+      ))}
+    </VStack>
+  );
+}
+
+// ── Decided ──────────────────────────────────────────────────────────────────
+
+const RECORD_LABEL: Record<BrokenRecord, string> = {
+  "longest-reign": "longest run",
+  "most-wins": "most wins in a game",
+  "titles-in-a-row": "titles in a row",
+};
+
+function Champion({
   champion,
-  reason,
   session,
   store,
-  gamesSkipped,
-  onPlayOut,
+  onPlayOn,
 }: {
   champion: string;
-  reason: "streak" | "cap" | "clinched";
   session: BeltSession;
   store: BeltStore;
-  gamesSkipped?: number;
-  onPlayOut?: () => void;
+  /** Set when the title is certain but games are left. */
+  onPlayOn?: () => void;
 }) {
-  const router = useRouter();
   const view = deriveView(session);
-  const championReign =
-    view.standings.find((s) => s.player === champion)?.longestReign ?? 0;
+  const champ = view.standings.find((s) => s.player === champion);
+  const best = champ?.longestReign ?? 0;
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [sharing, setSharing] = useState(false);
+  const [leaving, go] = useGo();
+  const [saveState, setSaveState] = useState<"saving" | "saved" | "local">("saving");
+  const [broken, setBroken] = useState<BrokenRecord[]>([]);
+  const [fresh] = useState(
+    () => BeltStore.load(session.id) !== null && Date.now() - finishedAt(session) < FRESH_MS,
+  );
+
+  // Decided, so keep it: save to the account (retried from the belt home if
+  // there's no signal).
+  useEffect(() => {
+    if (BeltStore.isSynced(session.id)) {
+      setSaveState("saved");
+      return;
+    }
+    let cancelled = false;
+    saveBeltGameAction(session)
+      .catch(() => ({ ok: false, broken: [] as BrokenRecord[] }))
+      .then((res) => {
+        if (cancelled) return; // the result changed, or another run took over
+        if (res.ok) BeltStore.markSynced(session.id);
+        setSaveState(res.ok ? "saved" : "local");
+        setBroken(res.broken);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
 
   useEffect(() => {
+    // Celebrate the finish, not every later look back at the result.
+    if (Date.now() - finishedAt(session) > 60_000) return;
     let cancelled = false;
     import("canvas-confetti")
       .then((m) => {
         if (cancelled) return;
-        m.default({ particleCount: 140, spread: 75, origin: { y: 0.35 } });
+        m.default({
+          particleCount: 140,
+          spread: 75,
+          origin: { y: 0.3 },
+          colors: ["#DFB958", "#F5E4B8", "#C55070", "#FBF3DF"],
+          disableForReducedMotion: true,
+        });
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [session]);
 
-  const reasonText =
-    reason === "streak"
-      ? `${session.targetStreak} straight wins`
-      : reason === "clinched"
-        ? "Clinched — unbeatable on reign + wins"
-        : `Longest reign · ${championReign} in a row`;
+  const undo = () => {
+    // The game is live again, so its saved copy must not count as a title.
+    if (BeltStore.isSynced(session.id)) deleteBeltGameAction(session.id).catch(() => {});
+    store.undo();
+  };
+
+  const share = async () => {
+    const node = cardRef.current;
+    if (!node || sharing) return;
+    setSharing(true);
+    try {
+      await nextPaint();
+      const url = await nodeToPng(node);
+      const { shared } = await shareOrDownloadImage(url, `${slugify(session.name)}-champion.png`, {
+        title: "Hold the Belt",
+        text: `${champion} holds the belt with ${best} in a row`,
+      });
+      if (!shared) toaster.create({ type: "success", title: "Image saved" });
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError"))
+        toaster.create({ type: "error", title: "Couldn’t make the image. Try again." });
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const how = onPlayOn
+    ? `Can’t be caught, with ${plural(view.gamesLeft, "game")} to spare`
+    : view.champReason === "streak"
+      ? `Won ${session.targetStreak} in a row`
+      : `Longest run after ${plural(view.gamesPlayed, "game")}: ${best} in a row`;
+  const quiet = {
+    type: "button",
+    h: "44px",
+    px: 4,
+    fontSize: "14px",
+    color: C.textSoft,
+    cursor: "pointer",
+  } as const;
 
   return (
-    <Box p={{ base: 4, md: 8 }} maxW="600px" mx="auto" w="full">
-      <VStack gap={5} py={{ base: 8, md: 12 }} textAlign="center">
-        <Text
-          fontSize="sm"
-          fontWeight="semibold"
-          textTransform="uppercase"
-          letterSpacing="0.1em"
-          color="fg.muted"
-        >
-          {session.name}
+    <CreaseScreen>
+      <HStack justify="space-between" minH="44px" pb={1}>
+        <HomeButton href="/belt" label="Hold the Belt home" />
+        <Eyebrow>{plural(view.gamesPlayed, "game")} played</Eyebrow>
+      </HStack>
+
+      <VStack gap={2} pt={1} textAlign="center">
+        <BeltArt />
+        <Text fontSize="15px" fontWeight="500" color={C.gold}>
+          Belt champion
         </Text>
+        <BigTitle size={champion.length > 9 ? "38px" : "54px"}>{champion}</BigTitle>
+        <Text fontSize="15px" color={C.textSoft}>
+          {how}
+        </Text>
+      </VStack>
 
-        <TrophyBadge
-          config={{ shape: "belt", metal: "gold" }}
-          size="lg"
-          showWonBy={false}
-        />
-
-        <VStack gap={1}>
-          <Heading size={{ base: "xl", md: "2xl" }}>🏆 {champion}</Heading>
-          <Text fontSize="md" color="fg.muted">
-            is the boss
+      {broken.length > 0 && (
+        <HStack mt={4} gap={2.5} px={4} py={3} borderRadius="16px" bg={C.gold} color={C.ground} role="status">
+          <LuCrown size={22} />
+          <Text fontWeight="600" fontSize="15px">
+            New record: {broken.map((b) => RECORD_LABEL[b]).join(", ")}
           </Text>
-        </VStack>
+        </HStack>
+      )}
 
-        <Badge colorPalette="yellow" variant="subtle" size="lg">
-          {reasonText}
-        </Badge>
+      <VStack align="stretch" gap={6} pt={6}>
+        <Section title="Standings" aside="Best run">
+          <Standings session={session} standings={view.standings} />
+        </Section>
+        <Section title="How the belt moved" aside="Wins">
+          <Reigns session={session} />
+        </Section>
+      </VStack>
 
-        {reason === "clinched" && gamesSkipped ? (
-          <Text fontSize="sm" color="fg.muted" maxW="340px">
-            Decided with {gamesSkipped} game{gamesSkipped === 1 ? "" : "s"} to
-            spare — no remaining match could change the result.
-          </Text>
-        ) : null}
-
-        <VStack align="stretch" gap={2.5} w="full" maxW="320px" pt={2}>
-          <Button
-            onClick={() => {
-              store.reset();
-            }}
-            colorPalette="brand"
-            size="lg"
-            w="full"
-          >
-            🔁 Rematch (same crew)
-          </Button>
-          <Button
-            onClick={() => router.push("/belt/new")}
-            variant="outline"
-            colorPalette="gray"
-            size="lg"
-            w="full"
-          >
-            🥊 New belt
-          </Button>
-          {onPlayOut && (
-            <Button
-              onClick={onPlayOut}
-              variant="ghost"
-              colorPalette="gray"
-              size="sm"
-              w="full"
-            >
-              Play out the remaining games anyway
-            </Button>
+      <VStack gap={0} pt={5} pb={5}>
+        <Text fontSize="13px" color={C.textMuted} role="status">
+          {saveState === "saved"
+            ? "Saved to your account"
+            : saveState === "saving"
+              ? "Saving to your account"
+              : "Saved on this phone. It uploads when you’re back online"}
+        </Text>
+        <HStack gap={0} wrap="wrap" justify="center">
+          {fresh && (
+            <Btn {...quiet} onClick={undo} disabled={saveState === "saving"}>
+              Undo last result
+            </Btn>
           )}
-        </VStack>
+          {fresh && onPlayOn && (
+            <Btn {...quiet} onClick={onPlayOn}>
+              Play the last {view.gamesLeft === 1 ? "game" : `${view.gamesLeft} games`}
+            </Btn>
+          )}
+        </HStack>
+        <DeleteGame
+          remove={() => deleteBeltGameAction(session.id)}
+          onDeleted={() => BeltStore.remove(session.id)}
+          homeHref="/belt"
+        />
       </VStack>
-    </Box>
-  );
-}
 
-function OnTheLine({
-  lastGame,
-  holder,
-  challenger,
-  ifHolderWins,
-  ifChallengerWins,
-}: {
-  lastGame: boolean;
-  holder: string;
-  challenger: string;
-  ifHolderWins: string | null;
-  ifChallengerWins: string | null;
-}) {
-  return (
-    <Box
-      p={4}
-      borderRadius="lg"
-      borderWidth="1px"
-      borderColor={{ base: "orange.300", _dark: "orange.700" }}
-      bg={{ base: "orange.50", _dark: "orange.950" }}
-    >
-      <VStack align="stretch" gap={2}>
-        <Text fontWeight="bold" fontSize="sm" textAlign="center">
-          {lastGame
-            ? "🏁 Last game — the belt is on the line"
-            : "🎯 Match point"}
-        </Text>
-        <VStack align="stretch" gap={1}>
-          <Text fontSize="sm">
-            🏆 <Strong>{holder}</Strong> wins →{" "}
-            {ifHolderWins ? (
-              <>
-                <Strong>{ifHolderWins}</Strong> takes the belt
-              </>
-            ) : (
-              "the belt stays in play"
-            )}
-          </Text>
-          <Text fontSize="sm">
-            ⚔️ <Strong>{challenger}</Strong> wins →{" "}
-            {ifChallengerWins ? (
-              <>
-                <Strong>{ifChallengerWins}</Strong> takes the belt
-              </>
-            ) : (
-              "the chase continues"
-            )}
-          </Text>
-        </VStack>
-      </VStack>
-    </Box>
-  );
-}
-
-function Standings({ standings }: { standings: BeltStanding[] }) {
-  return (
-    <Box>
-      <VStack align="stretch" gap={0.5} mb={2}>
-        <Text
-          fontSize="xs"
-          fontWeight="semibold"
-          textTransform="uppercase"
-          letterSpacing="0.05em"
-          color="fg.muted"
-        >
-          Standings
-        </Text>
-        <Text fontSize="xs" color="fg.muted">
-          🔥 longest streak wins at the cap (ties → most wins) · W = games won
-        </Text>
-      </VStack>
-      <VStack align="stretch" gap={1.5}>
-        {standings.map((s, i) => (
-          <HStack
-            key={s.player}
-            justify="space-between"
-            px={3}
-            py={2}
-            borderRadius="md"
+      <CreaseFooter>
+        <HStack gap={2.5}>
+          <Btn
+            type="button"
+            disabled={leaving}
+            aria-busy={leaving}
+            onClick={() => go(() => `/belt/${store.rematch().id}`)}
+            display="flex"
+            alignItems="center"
+            justifyContent="center"
+            w="110px"
+            h="58px"
+            flexShrink={0}
+            borderRadius="18px"
             borderWidth="1px"
-            borderColor={
-              s.isLeader
-                ? { base: "yellow.300", _dark: "yellow.700" }
-                : "border.default"
-            }
-            bg={
-              s.isLeader ? { base: "yellow.50", _dark: "yellow.950" } : "bg.subtle"
-            }
+            borderColor={C.lineStrong}
+            bg={C.surface}
+            color={C.text}
+            fontFamily={HEADING_FONT}
+            fontWeight="700"
+            fontSize="16px"
+            cursor="pointer"
           >
-            <HStack gap={2} minW={0}>
-              <Text fontSize="sm" fontWeight="bold" color="fg.muted" w="16px">
-                {i + 1}
-              </Text>
-              <Text fontSize="sm" fontWeight="medium" truncate>
-                {s.player}
-              </Text>
-              {s.isHolder && (
-                <Badge colorPalette="yellow" variant="solid" size="sm">
-                  🏆
-                </Badge>
-              )}
-              {s.isLeader && (
-                <Badge colorPalette="yellow" variant="subtle" size="sm">
-                  Leading
-                </Badge>
-              )}
-            </HStack>
-            <HStack gap={3} flexShrink={0}>
-              <Text fontSize="sm">🔥 {s.longestReign}</Text>
-              <Text fontSize="sm" color="fg.muted">
-                {s.totalWins}W
-              </Text>
-            </HStack>
-          </HStack>
-        ))}
-      </VStack>
-    </Box>
+            {leaving ? <BusyLabel>{null}</BusyLabel> : "Rematch"}
+          </Btn>
+          <PrimaryButton onClick={share} busy={sharing && "Making image"}>
+            <LuShare2 size={20} />
+            Share result
+          </PrimaryButton>
+        </HStack>
+        <QuietLink href="/belt/new">New game with different players</QuietLink>
+      </CreaseFooter>
+
+      {/* Off-screen card for the PNG capture. */}
+      <Box position="fixed" top={0} left="-99999px" pointerEvents="none" aria-hidden>
+        <BeltShareCard
+          ref={cardRef}
+          champion={champion}
+          how={how}
+          standings={view.standings}
+          games={view.gamesPlayed}
+          target={session.targetStreak}
+          date={new Date(finishedAt(session)).toLocaleDateString(undefined, {
+            day: "numeric",
+            month: "short",
+          })}
+        />
+      </Box>
+    </CreaseScreen>
   );
 }
 
-function Strong({ children }: { children: ReactNode }) {
+/** The game as a story: who held the belt, whom they beat, and for how long. */
+function Reigns({ session }: { session: BeltSession }) {
   return (
-    <Box as="span" fontWeight="semibold" color="fg.default">
-      {children}
-    </Box>
+    <VStack align="stretch" gap={0} borderRadius="18px" bg={C.surface} px={4}>
+      {deriveReigns(session).map((r, i) => (
+        <HStack key={i} gap={3} py={2.5} borderTopWidth={i ? "1px" : 0} borderColor={C.line}>
+          <Initials name={r.player} fill={fillFor(session.players, r.player)} size={36} />
+          <VStack align="start" gap={0} flex="1" minW={0}>
+            <Text fontSize="16px" fontWeight="500" truncate maxW="full">
+              {r.player}
+            </Text>
+            <Text fontSize="13px" color={C.textMuted}>
+              beat {r.beat.join(", ")}
+            </Text>
+          </VStack>
+          <Text fontFamily={HEADING_FONT} fontWeight="800" fontSize="20px">
+            {r.beat.length}
+          </Text>
+        </HStack>
+      ))}
+    </VStack>
   );
 }
 
 function BeltMissing() {
-  const router = useRouter();
   return (
-    <Box p={{ base: 4, md: 8 }} maxW="600px" mx="auto" w="full">
-      <VStack gap={4} py={{ base: 16, md: 24 }} textAlign="center">
-        <Box fontSize="5xl" color="fg.muted" opacity={0.6}>
-          <LuSwords />
+    <CreaseScreen>
+      <VStack gap={4} py={20} textAlign="center" flex="1" justify="center">
+        <Box color={C.textMuted}>
+          <LuSwords size={48} />
         </Box>
-        <Heading size="md">Belt session not found</Heading>
-        <Text fontSize="sm" color="fg.muted" maxW="320px">
-          It may have been played on another device — sessions are stored on the
-          device that created them.
+        <BigTitle size="26px">Game not found</BigTitle>
+        <Text fontSize="15px" color={C.textMuted} maxW="320px">
+          It may have been deleted, or it’s still being played on the phone that
+          started it.
         </Text>
-        <Button onClick={() => router.push("/belt/new")} colorPalette="brand">
-          Start a new belt
-        </Button>
+        <Box w="full" maxW="320px">
+          <PrimaryLink href="/belt/new" icon={<LuPlay size={20} />}>Start a new game</PrimaryLink>
+        </Box>
       </VStack>
-    </Box>
+    </CreaseScreen>
   );
 }

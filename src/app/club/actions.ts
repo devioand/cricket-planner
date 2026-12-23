@@ -48,7 +48,7 @@ export async function setActiveClubAction(id: string) {
   await repo.touchClub(user.id, id);
   await setActiveCookie(id);
   revalidatePath("/club");
-  revalidatePath("/tournaments/new");
+  revalidatePath("/cup/new");
   revalidatePath("/");
   return { ok: true as const };
 }
@@ -56,8 +56,8 @@ export async function setActiveClubAction(id: string) {
 export async function addPlayerAction(clubId: string, name: string) {
   const user = await requireUser();
   const res = await repo.addPlayer(user.id, clubId, name);
-  // Only /club — NOT /tournaments/new, so adding a player mid-wizard doesn't
-  // re-render the page under the flow. (/tournaments/new is force-dynamic anyway.)
+  // Only /club — NOT /cup/new, so adding a player mid-wizard doesn't
+  // re-render the page under the flow. (/cup/new is force-dynamic anyway.)
   revalidatePath("/club");
   return res;
 }
@@ -87,13 +87,6 @@ export async function importPlayersAction(clubId: string, names: string[]) {
     if (r.ok) added += 1;
   }
   revalidatePath("/club");
-  revalidatePath("/tournaments/new");
+  revalidatePath("/cup/new");
   return { added };
-}
-
-/** Called after a tournament is created, to stamp who turned out. */
-export async function markPlayedAction(clubId: string, names: string[]) {
-  const user = await requireUser();
-  await repo.markPlayed(user.id, clubId, names);
-  return { ok: true as const };
 }

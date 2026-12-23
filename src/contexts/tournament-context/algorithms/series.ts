@@ -59,6 +59,35 @@ export function validateSeriesTeams(teams: string[]): {
   return { valid: errors.length === 0, errors };
 }
 
+/** Every game of the series is done. */
+function isPlayedOut(matches: Match[], bestOf: number): boolean {
+  return matches.length >= bestOf && matches.every((m) => m.status === "completed");
+}
+
+/** Level with no games left: add one more to decide it. Otherwise unchanged. */
+export function addDecider(
+  matches: Match[],
+  teams: [string, string],
+  bestOf: number,
+): Match[] {
+  if (!isPlayedOut(matches, bestOf) || getSeriesWinner(matches, teams, bestOf))
+    return matches;
+  const n = matches.length + 1;
+  const { overs, maxWickets } = matches[0];
+  return [
+    ...matches,
+    {
+      id: `S-${n.toString().padStart(3, "0")}`,
+      team1: teams[0],
+      team2: teams[1],
+      round: n,
+      status: "scheduled",
+      overs,
+      maxWickets,
+    },
+  ];
+}
+
 /** Games won so far by each side — only completed, decisive (non-draw) matches count. */
 export function getSeriesWins(
   matches: Match[],
@@ -74,7 +103,10 @@ export function getSeriesWins(
   return wins;
 }
 
-/** The side that has clinched the series (reached a winning majority), or null. */
+/**
+ * The side that has won the series, or null. Normally that is a winning majority;
+ * when ties or washouts use up every game first, whoever is ahead takes it.
+ */
 export function getSeriesWinner(
   matches: Match[],
   teams: [string, string],
@@ -84,5 +116,7 @@ export function getSeriesWinner(
   const need = gamesToWin(bestOf);
   if (wins[teams[0]] >= need) return teams[0];
   if (wins[teams[1]] >= need) return teams[1];
+  if (isPlayedOut(matches, bestOf) && wins[teams[0]] !== wins[teams[1]])
+    return wins[teams[0]] > wins[teams[1]] ? teams[0] : teams[1];
   return null;
 }

@@ -19,7 +19,19 @@ import {
 } from "./engine";
 
 const STORAGE_VERSION = 1;
-const keyFor = (id: string) => `cricket-planner:crease:${id}`;
+const PREFIX = "cricket-planner:crease:";
+const keyFor = (id: string) => `${PREFIX}${id}`;
+/** Ids of finished games already saved to the account. */
+const SYNCED_KEY = "cricket-planner:crease-synced";
+
+function readSynced(): string[] {
+  try {
+    const v: unknown = JSON.parse(window.localStorage.getItem(SYNCED_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * `crypto.randomUUID()` is only available in secure contexts — and this app is
@@ -78,6 +90,38 @@ export class CreaseStore {
     }
   }
 
+  /** Every game on this device, finished or not. */
+  static listLocal(): CreaseSession[] {
+    if (typeof window === "undefined") return [];
+    const out: CreaseSession[] = [];
+    try {
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (!key?.startsWith(PREFIX)) continue;
+        const s = CreaseStore.load(key.slice(PREFIX.length));
+        if (s) out.push(s);
+      }
+    } catch {
+      // storage blocked: behave as if the device holds nothing
+    }
+    return out;
+  }
+
+  static remove(id: string): void {
+    if (typeof window === "undefined") return;
+    window.localStorage.removeItem(keyFor(id));
+  }
+
+  static isSynced(id: string): boolean {
+    return typeof window !== "undefined" && readSynced().includes(id);
+  }
+
+  static markSynced(id: string): void {
+    const ids = readSynced();
+    if (ids.includes(id)) return;
+    window.localStorage.setItem(SYNCED_KEY, JSON.stringify([...ids, id]));
+  }
+
   private static persist(session: CreaseSession): void {
     if (typeof window === "undefined") return;
     window.localStorage.setItem(
@@ -131,7 +175,19 @@ export class CreaseStore {
   undoOut(now = Date.now()): void {
     this.commit(reopenInnings(this.session, now));
   }
-  rematch(): void {
-    this.commit(rematch(this.session));
+  /** Same crew, fresh draw, as a NEW game so this one stays in the history. */
+  rematch(): CreaseSession {
+    const date = new Date().toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+    });
+    const next: CreaseSession = {
+      ...rematch(this.session),
+      id: generateId(),
+      name: `Hold the Crease · ${date}`,
+      createdAt: new Date().toISOString(),
+    };
+    CreaseStore.persist(next);
+    return next;
   }
 }

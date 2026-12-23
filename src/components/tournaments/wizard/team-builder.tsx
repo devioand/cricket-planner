@@ -15,6 +15,7 @@
 import { Box, HStack, Text, Wrap, WrapItem } from "@chakra-ui/react";
 import { useState } from "react";
 import { LuShuffle, LuX } from "react-icons/lu";
+import { joinNames } from "@/lib/teams";
 
 /** name → team index (0-based), or BENCH for a player sitting out. */
 export const BENCH = -1;
@@ -30,21 +31,23 @@ export interface TeamPlan {
 /**
  * How `n` players split into teams of `size`, given the odd-number choice.
  * "bigger" absorbs the leftovers into the first teams; "sitout" benches them.
+ * A game with a set number of sides passes `count`.
  */
 export function teamPlan(
   n: number,
   size: number,
   extraMode: "bigger" | "sitout",
+  count?: number,
 ): TeamPlan {
-  const base = Math.floor(n / size);
-  const remainder = n % size;
+  const base = count ?? Math.floor(n / size);
+  const remainder = n - base * size;
   if (base < 1) return { caps: [], benchCap: 0 };
   if (remainder === 0) return { caps: Array(base).fill(size), benchCap: 0 };
   if (extraMode === "sitout") {
     return { caps: Array(base).fill(size), benchCap: remainder };
   }
   const caps: number[] = Array(base).fill(size);
-  for (let i = 0; i < remainder; i += 1) caps[i] += 1; // one bigger team per extra
+  for (let i = 0; i < remainder; i += 1) caps[i % base] += 1; // one bigger team per extra
   return { caps, benchCap: 0 };
 }
 
@@ -69,8 +72,9 @@ export function buildTeams(
   size: number,
   extraMode: "bigger" | "sitout",
   assign: Assignment,
+  count?: number,
 ): BuiltTeams {
-  const { caps, benchCap } = teamPlan(attendees.length, size, extraMode);
+  const { caps, benchCap } = teamPlan(attendees.length, size, extraMode, count);
   const members: string[][] = caps.map(() => []);
   const benched: string[] = [];
   const unassigned: string[] = [];
@@ -122,6 +126,8 @@ export function pruneAssignment(assign: Assignment, attendees: string[]): Assign
 interface TeamBuilderProps {
   attendees: string[];
   size: number;
+  /** Set when the game has a fixed number of sides. */
+  count?: number;
   extraMode: "bigger" | "sitout";
   onExtraModeChange: (mode: "bigger" | "sitout") => void;
   assign: Assignment;
@@ -131,6 +137,7 @@ interface TeamBuilderProps {
 export function TeamBuilder({
   attendees,
   size,
+  count,
   extraMode,
   onExtraModeChange,
   assign,
@@ -142,11 +149,12 @@ export function TeamBuilder({
     size,
     extraMode,
     assign,
+    count,
   );
 
   const assigned = new Set([...members.flat(), ...benched]);
   const pool = attendees.filter((a) => !assigned.has(a));
-  const remainder = attendees.length % size;
+  const remainder = attendees.length - caps.length * size;
 
   const place = (idx: number) => {
     if (!selected) return;
@@ -216,8 +224,8 @@ export function TeamBuilder({
             {pool.length > 0 ? "Tap a player, then a slot" : "Everyone placed"}
           </Text>
           {pool.length === 0 && (
-            <Text fontSize="xs" color="green.500" fontWeight="medium">
-              ✓ ready
+            <Text fontSize="sm" color="gold.300" fontWeight="medium">
+              Ready
             </Text>
           )}
         </HStack>
@@ -256,7 +264,7 @@ export function TeamBuilder({
         {members.map((team, ti) => (
           <SlotCard
             key={ti}
-            title={team.length === caps[ti] ? team.join(" + ") : `Team ${ti + 1}`}
+            title={team.length === caps[ti] ? joinNames(team) : `Team ${ti + 1}`}
             cap={caps[ti]}
             filled={team}
             armed={!!selected && team.length < caps[ti]}
@@ -320,9 +328,9 @@ function Chip({
       alignItems="center"
       cursor="pointer"
       transition="all 0.15s"
-      bg={pressed ? "brand.500" : "card.bg"}
-      color={pressed ? "white" : "fg.default"}
-      borderColor={pressed ? "brand.500" : "card.border"}
+      bg={pressed ? "brand.solid" : "card.bg"}
+      color={pressed ? "brand.contrast" : "fg.default"}
+      borderColor={pressed ? "brand.solid" : "card.border"}
       _hover={{ borderColor: "brand.300" }}
     >
       <Text fontSize="sm" fontWeight="medium">
@@ -377,17 +385,17 @@ function SlotCard({
             <Box
               as="button"
               onClick={() => onRemove(name)}
-              h="38px"
+              h="44px"
               px={3}
               borderRadius="full"
               display="flex"
               alignItems="center"
               gap={1.5}
               cursor="pointer"
-              bg={{ base: "brand.50", _dark: "brand.950" }}
-              color={{ base: "brand.700", _dark: "brand.200" }}
+              bg={"bg.selected"}
+              color="brand.200"
               borderWidth="1px"
-              borderColor={{ base: "brand.200", _dark: "brand.800" }}
+              borderColor="brand.700"
               _hover={{ borderColor: "brand.400" }}
             >
               <Text fontSize="sm" fontWeight="medium">
@@ -403,7 +411,7 @@ function SlotCard({
               as="button"
               onClick={onPlace}
               aria-disabled={!armed}
-              h="38px"
+              h="44px"
               px={3}
               borderRadius="full"
               display="flex"
@@ -413,10 +421,10 @@ function SlotCard({
               borderWidth="1px"
               borderStyle="dashed"
               borderColor={armed ? "brand.400" : "border.muted"}
-              color={armed ? "brand.500" : "fg.subtle"}
+              color={armed ? "brand.300" : "fg.subtle"}
               transition="all 0.15s"
             >
-              <Text fontSize="sm">{armed ? "＋ place here" : "＋ empty"}</Text>
+              <Text fontSize="sm">{armed ? "Place here" : "Empty"}</Text>
             </Box>
           </WrapItem>
         ))}
@@ -449,14 +457,14 @@ function Segmented({
           onClick={() => onChange(o.value)}
           aria-pressed={value === o.value}
           px={3}
-          h="34px"
+          h="44px"
           display="flex"
           alignItems="center"
           fontSize="xs"
           fontWeight="medium"
           cursor="pointer"
-          bg={value === o.value ? "brand.500" : "transparent"}
-          color={value === o.value ? "white" : "fg.muted"}
+          bg={value === o.value ? "brand.solid" : "transparent"}
+          color={value === o.value ? "brand.contrast" : "fg.muted"}
           transition="all 0.15s"
         >
           {o.label}
@@ -480,12 +488,13 @@ function TextButton({
       as="button"
       onClick={onClick}
       display="flex"
+      minH="44px"
       alignItems="center"
       gap={1.5}
       fontSize="sm"
       fontWeight="medium"
       cursor="pointer"
-      color={tone === "accent" ? "brand.500" : "fg.muted"}
+      color={tone === "accent" ? "brand.300" : "fg.muted"}
       _hover={{ textDecoration: "underline" }}
     >
       {children}

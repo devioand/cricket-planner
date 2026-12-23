@@ -1,6 +1,12 @@
 "use client";
 
+import { BrandMark } from "@/components/brand/brand-mark";
+import { BRAND } from "@/lib/brand";
 import { forwardRef } from "react";
+import type { IconType } from "react-icons";
+import { LuCrown, LuTrophy } from "react-icons/lu";
+import { STAT_ICONS } from "@/components/tournaments/stat-icons";
+import { teamLabel } from "@/lib/teams";
 import type { TournamentState } from "@/contexts/tournament-context/types";
 import {
   computeTournamentInsights,
@@ -28,7 +34,7 @@ import {
  * The shareable tournament-stats card: champion/leader, the points table, team
  * awards, and match highlights. Rendered at a fixed 1080px width and captured
  * to a PNG for sharing. Theme-independent by design (see card-style.ts) —
- * mirrors the app's blue identity with gold reserved for the champion.
+ * the app's maroon, with gold for the champion.
  */
 
 export interface StatsCardProps {
@@ -56,8 +62,8 @@ export const StatsCard = forwardRef<HTMLDivElement, StatsCardProps>(
         }}
       >
         {/* Eyebrow */}
-        <div style={{ fontSize: 24, fontWeight: 700, letterSpacing: 4, color: ACCENT }}>
-          🏏 TOURNAMENT STATS
+        <div style={{ fontSize: 24, fontWeight: 700, color: ACCENT }}>
+          The numbers
         </div>
 
         {/* Title */}
@@ -83,18 +89,18 @@ export const StatsCard = forwardRef<HTMLDivElement, StatsCardProps>(
         {/* Champion / leader hero */}
         {insights.champion ? (
           <Hero
-            emoji="🏆"
-            eyebrow="CHAMPIONS"
-            name={insights.champion}
-            note="Tournament winner"
+            icon={LuCrown}
+            eyebrow="Champion"
+            name={teamLabel(insights.champion)}
+            note="Won it all"
             gold
           />
         ) : (
           insights.standout && (
             <Hero
-              emoji="🌟"
-              eyebrow="TEAM TO BEAT"
-              name={insights.standout.team}
+              icon={LuTrophy}
+              eyebrow="Leading the way"
+              name={teamLabel(insights.standout.team)}
               note={`Leading ${insights.standout.awardCount} of ${insights.standout.totalAwards} awards`}
             />
           )
@@ -103,7 +109,7 @@ export const StatsCard = forwardRef<HTMLDivElement, StatsCardProps>(
         {/* Points table */}
         {standings.length > 0 && (
           <>
-            <SectionLabel>📋 POINTS TABLE</SectionLabel>
+            <SectionLabel>Points table</SectionLabel>
             <div style={{ marginTop: 20 }}>
               <TableHeader />
               {standings.map((t, i) => {
@@ -129,7 +135,7 @@ export const StatsCard = forwardRef<HTMLDivElement, StatsCardProps>(
         {/* Team awards */}
         {insights.awards.length > 0 && (
           <>
-            <SectionLabel>⭐ TEAM AWARDS</SectionLabel>
+            <SectionLabel>Best at</SectionLabel>
             <div
               style={{
                 marginTop: 20,
@@ -148,7 +154,7 @@ export const StatsCard = forwardRef<HTMLDivElement, StatsCardProps>(
         {/* Match highlights */}
         {insights.highlights.length > 0 && (
           <>
-            <SectionLabel>🎬 MATCH HIGHLIGHTS</SectionLabel>
+            <SectionLabel>Matches to remember</SectionLabel>
             <div style={{ marginTop: 20, display: "flex", flexDirection: "column", gap: 14 }}>
               {insights.highlights.map((h) => (
                 <HighlightRow key={h.key} highlight={h} />
@@ -171,8 +177,11 @@ export const StatsCard = forwardRef<HTMLDivElement, StatsCardProps>(
             fontWeight: 600,
           }}
         >
-          <span>🎯 {state.maxOvers} overs</span>
-          <span>🏏 Cricket Planner</span>
+          <span>{state.maxOvers} overs</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <BrandMark size={44} fixedTile="#2B0B13" />
+            {BRAND.name}
+          </span>
         </div>
       </div>
     );
@@ -195,13 +204,13 @@ function Stat({ value, label }: { value: number; label: string }) {
 }
 
 function Hero({
-  emoji,
+  icon: Icon,
   eyebrow,
   name,
   note,
   gold,
 }: {
-  emoji: string;
+  icon: IconType;
   eyebrow: string;
   name: string;
   note: string;
@@ -220,8 +229,10 @@ function Hero({
         textAlign: "center",
       }}
     >
-      <div style={{ fontSize: 60, lineHeight: 1 }}>{emoji}</div>
-      <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: 4, color: ring, marginTop: 10 }}>
+      <div style={{ display: "flex", justifyContent: "center", color: ring }}>
+        <Icon size={64} />
+      </div>
+      <div style={{ fontSize: 22, fontWeight: 700, color: ring, marginTop: 10 }}>
         {eyebrow}
       </div>
       <div style={{ fontSize: 60, fontWeight: 800, marginTop: 6 }}>{name}</div>
@@ -232,7 +243,7 @@ function Hero({
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ fontSize: 24, fontWeight: 700, letterSpacing: 3, color: MUTED, marginTop: 48 }}>
+    <div style={{ fontSize: 24, fontWeight: 700, color: MUTED, marginTop: 48 }}>
       {children}
     </div>
   );
@@ -303,7 +314,7 @@ function TableRow({
     >
       <span style={{ fontWeight: 800, color: highlight ? GOLD : ACCENT }}>{pos}</span>
       <span style={{ fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-        {highlight ? `👑 ${team}` : team}
+        {teamLabel(team)}
       </span>
       <Num>{p}</Num>
       <Num>{w}</Num>
@@ -319,6 +330,7 @@ function Num({ children }: { children: React.ReactNode }) {
 }
 
 function AwardTile({ award }: { award: Award }) {
+  const Icon = STAT_ICONS[award.key] ?? LuTrophy;
   return (
     <div
       style={{
@@ -328,10 +340,10 @@ function AwardTile({ award }: { award: Award }) {
         padding: "24px 26px",
       }}
     >
-      <div style={{ fontSize: 22, color: MUTED, fontWeight: 600 }}>
-        {award.emoji} {award.title}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 22, color: MUTED, fontWeight: 600 }}>
+        <Icon size={24} color={ACCENT} /> {award.title}
       </div>
-      <div style={{ fontSize: 38, fontWeight: 800, marginTop: 8 }}>{award.team}</div>
+      <div style={{ fontSize: 38, fontWeight: 800, marginTop: 8 }}>{teamLabel(award.team)}</div>
       <div style={{ fontSize: 24, fontWeight: 600, color: ACCENT, marginTop: 4 }}>
         {award.metric}
       </div>
@@ -340,6 +352,7 @@ function AwardTile({ award }: { award: Award }) {
 }
 
 function HighlightRow({ highlight: h }: { highlight: Highlight }) {
+  const Icon = STAT_ICONS[h.key] ?? LuTrophy;
   return (
     <div
       style={{
@@ -352,14 +365,14 @@ function HighlightRow({ highlight: h }: { highlight: Highlight }) {
         padding: "20px 28px",
       }}
     >
-      <span style={{ fontSize: 44, flexShrink: 0 }}>{h.emoji}</span>
+      <Icon size={40} color={ACCENT} style={{ flexShrink: 0 }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 22, color: MUTED, fontWeight: 600 }}>{h.title}</div>
-        <div style={{ fontSize: 34, fontWeight: 700, marginTop: 2 }}>{h.headline}</div>
+        <div style={{ fontSize: 34, fontWeight: 700, marginTop: 2 }}>{h.headline.replaceAll(" + ", " & ")}</div>
       </div>
       {h.detail && (
         <span style={{ fontSize: 24, color: ACCENT, fontWeight: 600, flexShrink: 0 }}>
-          {h.detail}
+          {h.detail.replaceAll(" + ", " & ")}
         </span>
       )}
     </div>

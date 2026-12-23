@@ -78,12 +78,12 @@ export function ShareStatsDialog({
     try {
       const { shared } = await shareOrDownloadImage(dataUrl, filename, {
         title: name,
-        text: `${name} — stats 🏏`,
+        text: `${name} stats`,
       });
       if (!shared) {
         toaster.create({
           title: "Image downloaded",
-          description: "Sharing isn't supported here — attach the saved image.",
+          description: "Sharing isn't supported here. Attach the saved image.",
           type: "info",
           duration: 3500,
         });
@@ -128,7 +128,7 @@ export function ShareStatsDialog({
             <Dialog.Body pb={5}>
               <VStack align="stretch" gap={5}>
                 <Text fontSize="sm" color="fg.muted">
-                  Points table, team awards, and match highlights — ready for the
+                  The table, who is best at what and the matches to remember, ready for the
                   group chat.
                 </Text>
 
@@ -175,7 +175,9 @@ export function ShareStatsDialog({
                     colorPalette="brand"
                     size="lg"
                     onClick={handleShare}
-                    disabled={!dataUrl || rendering}
+                    loading={rendering}
+                    loadingText="Making the image"
+                    disabled={!dataUrl}
                   >
                     <LuShare2 /> Share to WhatsApp
                   </Button>

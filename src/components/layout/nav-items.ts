@@ -1,6 +1,7 @@
+import { useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import type { IconType } from "react-icons";
-import { LuHistory, LuHouse, LuTrophy, LuUsers } from "react-icons/lu";
+import { LuGamepad2, LuUsers } from "react-icons/lu";
 import { useSession } from "@/lib/auth-client";
 
 export interface NavItem {
@@ -13,13 +14,10 @@ export interface NavItem {
  * The primary navigation. Shared by the desktop top nav (header) and the
  * mobile bottom tab bar so the two never drift apart.
  */
-// Four tabs: Home is the launchpad, History is everything played, Cabinet holds
-// trophies + awards, Club holds players/rivalries (old Leaderboard folds in).
+// Two tabs: every game with its own history and records, and the people who play.
 export const NAV_ITEMS: NavItem[] = [
-  { label: "Home", href: "/", icon: LuHouse },
-  { label: "History", href: "/tournaments", icon: LuHistory },
-  { label: "Cabinet", href: "/trophies", icon: LuTrophy },
-  { label: "Club", href: "/club", icon: LuUsers },
+  { label: "Games", href: "/", icon: LuGamepad2 },
+  { label: "People", href: "/people", icon: LuUsers },
 ];
 
 /**
@@ -29,22 +27,37 @@ export const NAV_ITEMS: NavItem[] = [
  */
 export const BOTTOM_NAV_HEIGHT = "calc(60px + env(safe-area-inset-bottom))";
 
+/** Every game is full screen, with its own bars. */
+export const isGame = (pathname: string) => /^\/(cup|score|crease|belt)(\/|$)/.test(pathname);
+
 /** A tab is active on its own route and any nested route beneath it. */
 export function isNavItemActive(pathname: string, href: string) {
+  // Saved names and clubs are part of People.
+  if (href === "/people" && pathname === "/club") return true;
   return pathname === href || pathname.startsWith(href + "/");
 }
 
+const noSubscription = () => () => {};
+
 /**
- * Whether the primary nav should show. Hidden while a tournament is being
- * run (that screen has its own app bar) and on the auth pages, and only for
- * a signed-in user.
+ * The session, reported as pending until hydration is done. The server never
+ * knows it, so using it on the first render would not match the server's HTML.
+ */
+export function useHydratedSession() {
+  const session = useSession();
+  const hydrated = useSyncExternalStore(noSubscription, () => true, () => false);
+  return hydrated ? session : { ...session, data: null, isPending: true };
+}
+
+/**
+ * Whether the primary nav should show. Hidden inside a game and on the auth
+ * pages, and only for a signed-in user.
  */
 export function useNavVisible() {
   const pathname = usePathname();
-  const { data: session, isPending } = useSession();
+  const { data: session, isPending } = useHydratedSession();
 
-  if (pathname.startsWith("/tournament/round-robin/")) return false;
-  if (pathname.startsWith("/crease/")) return false;
+  if (isGame(pathname)) return false;
   if (pathname === "/login" || pathname === "/signup") return false;
   return !isPending && !!session;
 }

@@ -11,6 +11,7 @@ export interface BeltResult {
   winner: string;
   loser: string;
   note?: string; // optional free-text score line, e.g. "42–38"
+  at?: number; // epoch ms; missing on games played before results were timed
 }
 
 /** The persisted session: config + append-only results. */

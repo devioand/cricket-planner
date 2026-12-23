@@ -13,7 +13,6 @@ import { getTournamentWinner } from "../engine";
 
 export interface Award {
   key: string;
-  emoji: string;
   title: string;
   team: string;
   metric: string;
@@ -21,7 +20,6 @@ export interface Award {
 
 export interface Highlight {
   key: string;
-  emoji: string;
   title: string;
   headline: string;
   detail?: string;
@@ -150,17 +148,15 @@ export function computeTournamentInsights(
   if (highest) {
     highlights.push({
       key: "highest",
-      emoji: "💥",
-      title: "Highest Total",
-      headline: `${highest.team} — ${highest.runs}/${highest.wickets}`,
+      title: "Highest total",
+      headline: `${highest.team} ${highest.runs}/${highest.wickets}`,
       detail: `vs ${highest.opponent}`,
     });
   }
   if (biggestRunWin) {
     highlights.push({
       key: "biggest",
-      emoji: "💪",
-      title: "Biggest Win",
+      title: "Biggest win",
       headline: `${biggestRunWin.winner} by ${biggestRunWin.margin} runs`,
       detail: `beat ${biggestRunWin.loser}`,
     });
@@ -168,8 +164,7 @@ export function computeTournamentInsights(
   if (closest) {
     highlights.push({
       key: "closest",
-      emoji: "🤏",
-      title: "Nail-biter",
+      title: "Closest match",
       headline: `${closest.winner} by ${closest.margin} ${closest.marginType}`,
       detail: `edged ${closest.loser}`,
     });
@@ -177,8 +172,7 @@ export function computeTournamentInsights(
   if (statement) {
     highlights.push({
       key: "statement",
-      emoji: "⚡",
-      title: "Biggest NRR Swing",
+      title: "Most one-sided",
       headline: `${statement.winner} outscored ${statement.loser}`,
       detail: `by ${statement.diff.toFixed(2)} runs/over`,
     });
@@ -200,8 +194,7 @@ export function computeTournamentInsights(
   if (nrr)
     add({
       key: "nrr",
-      emoji: "📈",
-      title: "Net Run Rate King",
+      title: "Best run rate",
       team: nrr.teamName,
       metric: `${nrr.netRunRate >= 0 ? "+" : ""}${nrr.netRunRate.toFixed(2)} net run rate`,
     });
@@ -210,8 +203,7 @@ export function computeTournamentInsights(
   if (batting)
     add({
       key: "batting",
-      emoji: "🏏",
-      title: "Best Batting Team",
+      title: "Best batting",
       team: batting.teamName,
       metric: `${batting.battingRunRate.toFixed(2)} runs per over`,
     });
@@ -220,8 +212,7 @@ export function computeTournamentInsights(
   if (bowling)
     add({
       key: "bowling",
-      emoji: "🎯",
-      title: "Best Bowling Team",
+      title: "Best bowling",
       team: bowling.teamName,
       metric: `${bowling.bowlingRunRate.toFixed(2)} runs/over conceded`,
     });
@@ -230,8 +221,7 @@ export function computeTournamentInsights(
   if (wins)
     add({
       key: "wins",
-      emoji: "🏆",
-      title: "Most Wins",
+      title: "Most wins",
       team: wins.teamName,
       metric: `${wins.wins} ${wins.wins === 1 ? "win" : "wins"}`,
     });

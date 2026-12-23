@@ -6,6 +6,8 @@ export interface RoundRobinOptions {
   teams: string[];
   maxOvers: number;
   maxWickets: number;
+  /** How many times each pair meets. The second leg repeats the play order. */
+  legs?: 1 | 2;
 }
 
 export interface RoundRobinResult {
@@ -47,7 +49,14 @@ export function generateRoundRobinMatches(
   }
 
   // Order the pairs into a play sequence that maximizes rest between games
-  const scheduledMatches = scheduleMatchesForRest(allPairs);
+  const firstLeg = scheduleMatchesForRest(allPairs);
+  const scheduledMatches =
+    options.legs === 2
+      ? [
+          ...firstLeg,
+          ...firstLeg.map(({ team1, team2 }) => ({ team1: team2, team2: team1 })),
+        ]
+      : firstLeg;
 
   // Convert to Match objects. `round` carries the play-order position so the
   // matches view (which sorts by round) preserves this rest-optimized order.
