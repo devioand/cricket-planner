@@ -58,6 +58,6 @@ export function useNavVisible() {
   const { data: session, isPending } = useHydratedSession();
 
   if (isGame(pathname)) return false;
-  if (pathname === "/login" || pathname === "/signup") return false;
+  if (pathname === "/login") return false;
   return !isPending && !!session;
 }

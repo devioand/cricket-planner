@@ -27,11 +27,10 @@ export function Header() {
   const { data: session, isPending } = useHydratedSession();
   const [leaving, startLeaving] = useTransition();
 
-  const isAuthPage = pathname === "/login" || pathname === "/signup";
   const isAuthed = !!session;
 
-  // Games are full screen, with their own bars.
-  if (isGame(pathname)) return null;
+  // Games and login are full screen, with their own bars.
+  if (isGame(pathname) || pathname === "/login") return null;
 
   const handleSignOut = () =>
     startLeaving(async () => {
@@ -47,7 +46,7 @@ export function Header() {
     });
 
   const homeHref = isAuthed ? "/" : "/login";
-  const showNav = !isPending && isAuthed && !isAuthPage;
+  const showNav = !isPending && isAuthed;
 
   return (
     <Box

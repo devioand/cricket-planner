@@ -220,6 +220,7 @@ export function PrimaryButton({
   onClick,
   disabled,
   busy,
+  type = "button",
   bg = C.gold,
   color = C.ground,
 }: {
@@ -227,12 +228,13 @@ export function PrimaryButton({
   onClick?: () => void;
   disabled?: boolean;
   busy?: string | false;
+  type?: "button" | "submit";
   bg?: string;
   color?: string;
 }) {
   return (
     <Btn
-      type="button"
+      type={type}
       onClick={onClick}
       disabled={disabled || !!busy}
       aria-busy={!!busy}
