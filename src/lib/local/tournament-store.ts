@@ -23,6 +23,7 @@ import type {
   TournamentType,
   TrophyConfig,
 } from "@/contexts/tournament-context/types";
+import type { Ball } from "@/lib/cup/match-day";
 import * as engine from "@/contexts/tournament-context/engine";
 import type { CompleteMatchResult } from "@/contexts/tournament-context/engine";
 import { buildPlayoffConfig } from "@/contexts/tournament-context/algorithms/playoff-engine";
@@ -185,8 +186,33 @@ export class TournamentStore {
     );
   }
 
+  clearToss(matchId: string): void {
+    this.commit(engine.clearToss(this.snapshot.state, matchId));
+  }
+
+  scoreBall(matchId: string, ball: Ball): void {
+    this.commit(engine.scoreBall(this.snapshot.state, matchId, ball));
+  }
+
+  undoBall(matchId: string): void {
+    this.commit(engine.undoBall(this.snapshot.state, matchId));
+  }
+
+  enterTotal(matchId: string, score: { runs: number; wickets: number; overs: number }): void {
+    this.commit(engine.enterTotal(this.snapshot.state, matchId, score));
+  }
+
+  setSecondInnings(matchId: string, started: boolean): void {
+    this.commit(engine.setSecondInnings(this.snapshot.state, matchId, started));
+  }
+
+  /** Open a finished match again to correct it (see `engine.reopenBlocked`). */
+  reopenMatch(matchId: string): void {
+    this.commit(engine.reopenMatch(this.snapshot.state, matchId));
+  }
+
   /** Complete a match and return the engine result (winner / next match). */
-  finishMatch(matchId: string): CompleteMatchResult {
+  finishMatch(matchId: string, tieBreakWinner?: string): CompleteMatchResult {
     if (this.snapshot.readOnly) {
       return {
         state: this.snapshot.state,
@@ -194,7 +220,7 @@ export class TournamentStore {
         winner: engine.getTournamentWinner(this.snapshot.state),
       };
     }
-    const result = engine.completeMatch(this.snapshot.state, matchId);
+    const result = engine.completeMatch(this.snapshot.state, matchId, tieBreakWinner);
     this.commit(result.state);
     return result;
   }
@@ -216,6 +242,10 @@ export class TournamentStore {
   /** Build teams + settings + schedule locally (mirrors the old generate action). */
   generate(setup: {
     teams: string[];
+    /** Players in each team, by team name. */
+    members?: Record<string, string[]>;
+    /** Times each pair meets in the group stage. */
+    legs?: 1 | 2;
     algorithm: TournamentType;
     maxOvers: number;
     maxWickets: number;
@@ -229,6 +259,7 @@ export class TournamentStore {
     let next: TournamentState = {
       ...this.snapshot.state,
       teams: [],
+      members: setup.members,
       teamStats: {},
       matches: [],
       isGenerated: false,
@@ -243,7 +274,7 @@ export class TournamentStore {
     next = engine.setPlayoffConfig(next, setup.playoffConfig ?? null);
     if (setup.seriesBestOf) next = engine.setSeriesBestOf(next, setup.seriesBestOf);
 
-    const gen = engine.generateMatches(next);
+    const gen = engine.generateMatches(next, { legs: setup.legs });
     if (gen.success) this.commit(gen.state);
     return { success: gen.success, errors: gen.errors };
   }

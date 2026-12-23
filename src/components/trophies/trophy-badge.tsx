@@ -68,7 +68,7 @@ export function TrophyBadge({
 
       {showWonBy && wonBy && (
         <Text fontSize="xs" color="fg.muted" textAlign="center">
-          🏅 Won by{" "}
+          Won by{" "}
           <Box as="span" fontWeight="semibold" color="fg.default">
             {wonBy}
           </Box>

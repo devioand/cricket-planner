@@ -30,7 +30,9 @@ const TBD = "TBD";
 /** True once every non-playoff match has been played (and at least one exists). */
 export function isRoundRobinComplete(state: TournamentState): boolean {
   const roundRobinMatches = state.matches.filter((match) => !match.isPlayoff);
-  const incomplete = roundRobinMatches.filter((m) => m.status === "scheduled");
+  const incomplete = roundRobinMatches.filter(
+    (m) => m.status === "scheduled" || m.status === "in-progress",
+  );
   return incomplete.length === 0 && roundRobinMatches.length > 0;
 }
 

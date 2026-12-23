@@ -1,7 +1,8 @@
-import type { Pool, PoolClient } from "pg";
 import { cache } from "react";
-import { pool, withTransaction } from "@/lib/db";
-import { buildValues } from "./sql";
+import { pool } from "@/lib/db";
+import type { PlayedGame, PlayedMatch } from "@/lib/cup/records";
+import { matchGameOf } from "@/lib/games";
+import { membersOf } from "@/lib/teams";
 import type { FormData } from "@/lib/predictions";
 import type {
   TournamentState,
@@ -27,13 +28,21 @@ import { buildPlayoffConfig } from "@/contexts/tournament-context/algorithms/pla
  *
  * The rest of the app (algorithms, reducer, UI) keeps working purely with
  * `TournamentState`. Loading rebuilds that object from rows; saving spreads it
- * back across tables inside a single transaction (full replace of children —
- * simple and always consistent for the small row counts a tournament has).
+ * back across tables (full replace of children: simple, and always consistent for
+ * the small row counts a tournament has).
+ *
+ * Loading and saving are ONE statement each. The database can be far from the
+ * server, so every extra query is a wait someone feels at the ground.
  */
 
 // ── Public shapes ────────────────────────────────────────────────────────────
 
 export type TournamentStatus = "setup" | "in_progress" | "completed";
+
+export interface TeamSummary {
+  name: string;
+  members: string[];
+}
 
 export interface TournamentSummary {
   id: string;
@@ -43,7 +52,9 @@ export interface TournamentSummary {
   playoffFormat: PlayoffFormat;
   winner: string | null;
   trophy: TrophyConfig | null;
-  teamCount: number;
+  /** Every side with its players, in order. */
+  teams: TeamSummary[];
+  seriesBestOf: SeriesBestOf;
   maxOvers: number;
   maxWickets: number;
   /** Planned start (ISO) for a scheduled-but-not-started game, else null. */
@@ -57,16 +68,6 @@ export interface TournamentRecord {
   name: string;
   status: TournamentStatus;
   state: TournamentState;
-}
-
-export interface CreateTournamentInput {
-  name: string;
-  algorithm: TournamentType;
-  playoffFormat: PlayoffFormat;
-  maxOvers: number;
-  maxWickets: number;
-  /** Set to park the game in "Upcoming" instead of starting it now (ISO). */
-  scheduledStart?: string | null;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -193,23 +194,20 @@ function rowToMatch(r: Row, innings: Row[]): Match {
 
 // ── Reads ────────────────────────────────────────────────────────────────────
 
-export async function listTournaments(
-  userId: string,
-  clubId?: string | null,
-): Promise<TournamentSummary[]> {
-  // When a club is active, scope to it — but keep legacy/orphan rows (null
-  // club_id) visible so nothing ever disappears from view. With no active club
-  // ($2 null), every tournament the user owns is returned.
+/** Every cup and series, latest first. Cached so one page asks only once. */
+export const listTournaments = cache(async (userId: string): Promise<TournamentSummary[]> => {
   const { rows } = await pool.query(
     `select t.id, t.name, t.algorithm, t.status, t.playoff_format,
             t.winner, t.trophy, t.max_overs, t.max_wickets,
             t.scheduled_start, t.created_at, t.updated_at,
-            (select count(*) from public.teams te where te.tournament_id = t.id) as team_count
+            t.series_best_of,
+            (select coalesce(json_agg(json_build_object('name', te.name, 'members', te.members)
+                                      order by te.position), '[]')
+               from public.teams te where te.tournament_id = t.id) as teams
        from public.tournaments t
       where t.user_id = $1
-        and ($2::uuid is null or t.club_id = $2 or t.club_id is null)
       order by t.updated_at desc`,
-    [userId, clubId ?? null],
+    [userId],
   );
 
   return rows.map((r) => ({
@@ -220,30 +218,76 @@ export async function listTournaments(
     playoffFormat: r.playoff_format as PlayoffFormat,
     winner: (r.winner as string) ?? null,
     trophy: (r.trophy as TrophyConfig) ?? null,
-    teamCount: num(r.team_count),
+    teams: (r.teams as { name: string; members: string[] | null }[]).map(
+      ({ name, members }) => ({
+        name,
+        members: membersOf(name, members ? { [name]: members } : undefined),
+      }),
+    ),
+    seriesBestOf: (numOrUndef(r.series_best_of) as SeriesBestOf) ?? 3,
     maxOvers: num(r.max_overs),
     maxWickets: num(r.max_wickets),
     scheduledStart: isoOrUndef(r.scheduled_start) ?? null,
     createdAt: new Date(r.created_at as string).toISOString(),
     updatedAt: new Date(r.updated_at as string).toISOString(),
   }));
+});
+
+/** Every finished cup and series with its results, for records. Latest first. */
+export async function listPlayedGames(userId: string): Promise<PlayedGame[]> {
+  const [games, { rows }] = await Promise.all([
+    listTournaments(userId),
+    pool.query(
+      `select m.tournament_id, m.team1, m.team2, m.result_winner,
+              m.result_is_no_result, m.result_margin_type, m.result_margin,
+              max(i.runs) filter (where i.team_slot = 'team1') as runs1,
+              max(i.runs) filter (where i.team_slot = 'team2') as runs2
+         from public.matches m
+         join public.tournaments t on t.id = m.tournament_id
+         left join public.innings i on i.match_id = m.id
+        where t.user_id = $1 and t.status = 'completed' and m.status = 'completed'
+        group by m.id
+        order by m.match_order`,
+      [userId],
+    ),
+  ]);
+  const byGame = new Map<string, PlayedMatch[]>();
+  for (const r of rows) {
+    const played = !r.result_is_no_result;
+    const list = byGame.get(String(r.tournament_id)) ?? [];
+    list.push({
+      team1: String(r.team1),
+      team2: String(r.team2),
+      winner: r.result_winner || null,
+      played,
+      runs1: played ? (numOrUndef(r.runs1) ?? null) : null,
+      runs2: played ? (numOrUndef(r.runs2) ?? null) : null,
+      marginRuns:
+        played && r.result_margin_type === "runs" ? num(r.result_margin) : null,
+    });
+    byGame.set(String(r.tournament_id), list);
+  }
+  return games
+    .filter((g) => g.status === "completed" && g.winner)
+    .map((g) => ({
+      id: g.id,
+      kind: matchGameOf(g.algorithm),
+      name: g.name,
+      winner: g.winner as string,
+      teams: g.teams,
+      at: Date.parse(g.updatedAt),
+      matches: byGame.get(g.id) ?? [],
+    }));
 }
 
 /**
- * Real pre-match form for a set of team/player names: each side's overall record
- * (from the user's COMPLETED tournaments) plus head-to-head. Feeds the
- * prediction model. Matching is by name, case-insensitive. Empty result for a
- * name simply means "no history" — the model then declines to predict.
+ * Real pre-match form for the sides of a game: each one's overall record (from
+ * the user's COMPLETED tournaments) plus head-to-head. Feeds the prediction
+ * model. Matching is by name, case-insensitive. A side that is missing simply
+ * means "no history" — the model then declines to predict.
  */
-export async function getPlayerFormData(
-  userId: string,
-  names: string[],
-): Promise<FormData> {
-  const lowered = [
-    ...new Set(names.map((n) => n.trim().toLowerCase()).filter(Boolean)),
-  ];
-  if (lowered.length === 0) return { form: {}, h2h: {} };
-
+export async function getGameForm(userId: string, gameId: string): Promise<FormData> {
+  const sides = `select lower(name) from public.teams where tournament_id = $2`;
   const [formRes, h2hRes] = await Promise.all([
     pool.query(
       `select lower(ts.team_name) as name,
@@ -253,20 +297,18 @@ export async function getPlayerFormData(
          from public.team_stats ts
          join public.tournaments t on t.id = ts.tournament_id
         where t.user_id = $1 and t.status = 'completed'
-          and lower(ts.team_name) = any($2::text[])
+          and lower(ts.team_name) in (${sides})
         group by lower(ts.team_name)`,
-      [userId, lowered],
+      [userId, gameId],
     ),
     pool.query(
       `select lower(m.result_winner) as winner, lower(m.result_loser) as loser
          from public.matches m
          join public.tournaments t on t.id = m.tournament_id
         where t.user_id = $1 and t.status = 'completed'
-          and m.result_winner is not null and m.result_winner <> ''
-          and m.result_loser is not null and m.result_loser <> ''
-          and lower(m.result_winner) = any($2::text[])
-          and lower(m.result_loser) = any($2::text[])`,
-      [userId, lowered],
+          and lower(m.result_winner) in (${sides})
+          and lower(m.result_loser) in (${sides})`,
+      [userId, gameId],
     ),
   ]);
 
@@ -289,50 +331,28 @@ export async function getPlayerFormData(
   return { form, h2h };
 }
 
-/** Anything that can run a query — the shared pool or a transaction client. */
-type Db = Pool | PoolClient;
-
-/** Build a full TournamentRecord from an already-fetched tournament row. */
-async function loadRecord(db: Db, t: Row): Promise<TournamentRecord> {
+/** Rebuild a TournamentRecord from a tournament row and its child rows. */
+function toRecord(t: Row): TournamentRecord {
   const id = String(t.id);
-
-  const [teamsRes, statsRes, matchesRes] = await Promise.all([
-    db.query(
-      `select name from public.teams where tournament_id = $1 order by position asc`,
-      [id],
-    ),
-    db.query(`select * from public.team_stats where tournament_id = $1`, [id]),
-    db.query(
-      `select * from public.matches where tournament_id = $1 order by match_order asc`,
-      [id],
-    ),
-  ]);
-
-  const matchIds = matchesRes.rows.map((m) => m.id);
-  const inningsByMatch = new Map<string, Row[]>();
-  if (matchIds.length > 0) {
-    const inningsRes = await db.query(
-      `select * from public.innings where match_id = any($1::uuid[])`,
-      [matchIds],
-    );
-    for (const inn of inningsRes.rows) {
-      const list = inningsByMatch.get(String(inn.match_id)) ?? [];
-      list.push(inn);
-      inningsByMatch.set(String(inn.match_id), list);
-    }
-  }
+  const teamRows = t.team_rows as Row[];
+  const matchRows = t.match_rows as (Row & { innings: Row[] })[];
 
   const teamStats: Record<string, CricketTeamStats> = {};
-  for (const r of statsRes.rows) {
+  for (const r of t.stat_rows as Row[]) {
     teamStats[String(r.team_name)] = rowToTeamStats(r);
   }
 
-  const matches: Match[] = matchesRes.rows.map((m) =>
-    rowToMatch(m, inningsByMatch.get(String(m.id)) ?? []),
-  );
+  const matches: Match[] = matchRows.map((m) => rowToMatch(m, m.innings));
 
   const playoffFormat = t.playoff_format as PlayoffFormat;
-  const teams = teamsRes.rows.map((r) => String(r.name));
+  const teams = teamRows.map((r) => String(r.name));
+  const members = Object.fromEntries(
+    teamRows.map((r) => {
+      const name = String(r.name);
+      const saved = r.members as string[] | null;
+      return [name, membersOf(name, saved ? { [name]: saved } : undefined)];
+    }),
+  );
   const isGenerated = Boolean(t.is_generated);
 
   // `playoff_config` is null for rows created before flexible playoffs. For
@@ -347,6 +367,7 @@ async function loadRecord(db: Db, t: Row): Promise<TournamentRecord> {
   const state: TournamentState = {
     algorithm: t.algorithm as TournamentType,
     teams,
+    members,
     maxOvers: num(t.max_overs),
     maxWickets: num(t.max_wickets),
     matches,
@@ -369,47 +390,210 @@ async function loadRecord(db: Db, t: Row): Promise<TournamentRecord> {
   };
 }
 
-/**
- * Load a tournament the user owns. Wrapped in React `cache()` so the layout and
- * page in a single request share one set of queries.
- */
-export const getTournament = cache(
-  async (userId: string, id: string): Promise<TournamentRecord | null> => {
-    const { rows } = await pool.query(
-      `select * from public.tournaments where id = $1 and user_id = $2`,
-      [id, userId],
-    );
-    if (!rows[0]) return null;
-    return loadRecord(pool, rows[0]);
-  },
-);
+/** Load a tournament the user owns, whole. */
+export async function getTournament(
+  userId: string,
+  id: string,
+): Promise<TournamentRecord | null> {
+  const { rows } = await pool.query(
+    `select t.*,
+            (select coalesce(json_agg(te order by te.position), '[]')
+               from public.teams te where te.tournament_id = t.id) as team_rows,
+            (select coalesce(json_agg(ts), '[]')
+               from public.team_stats ts where ts.tournament_id = t.id) as stat_rows,
+            (select coalesce(json_agg(
+                      to_jsonb(m) || jsonb_build_object('innings',
+                        (select coalesce(jsonb_agg(i), '[]')
+                           from public.innings i where i.match_id = m.id))
+                      order by m.match_order), '[]')
+               from public.matches m where m.tournament_id = t.id) as match_rows
+       from public.tournaments t
+      where t.id = $1 and t.user_id = $2`,
+    [id, userId],
+  );
+  return rows[0] ? toRecord(rows[0]) : null;
+}
 
 // ── Writes ───────────────────────────────────────────────────────────────────
 
-export async function createTournament(
+const TEAM_COLS = ["name", "position", "members"];
+const STAT_COLS = [
+  "team_name", "matches_played", "wins", "losses", "draws", "no_results", "points",
+  "total_runs_scored", "total_balls_faced", "total_overs_played", "total_runs_conceded",
+  "total_balls_bowled", "total_overs_bowled", "batting_run_rate", "bowling_run_rate",
+  "net_run_rate", "highest_score", "lowest_score", "biggest_win_opponent",
+  "biggest_win_margin", "biggest_win_margin_type",
+];
+const MATCH_COLS = [
+  "match_key", "match_order", "team1", "team2", "round", "status", "venue", "overs",
+  "max_wickets", "is_playoff", "playoff_type", "is_final", "playoff_label", "phase",
+  "second_innings_started", "toss_winner", "toss_decision", "toss_loser", "result_winner",
+  "result_loser", "result_is_draw", "result_is_no_result", "result_margin_type",
+  "result_margin", "result_match_type",
+];
+const INNINGS_COLS = [
+  "team_slot", "team_name", "runs", "wickets", "overs", "balls_faced", "is_all_out", "run_rate",
+];
+
+/**
+ * The part of a save that replaces a game's teams, table, matches and innings.
+ * It follows a `game` CTE holding the id of the game being saved (no row means
+ * nothing is written) and takes `childParams` as its four parameters, numbered
+ * from `first`.
+ *
+ * Every part of one statement runs in no fixed order, so each insert waits for
+ * its delete by counting what was deleted. Innings go with their matches.
+ */
+function replaceChildren(first: number): string {
+  const replace = (table: string, cols: string[], param: number) => `
+    old_${table} as (
+      delete from public.${table} where tournament_id in (select id from game) returning 1
+    ),
+    new_${table} as (
+      insert into public.${table} (tournament_id, ${cols.join(", ")})
+      select game.id, ${cols.map((c) => `r.${c}`).join(", ")}
+        from game, jsonb_populate_recordset(null::public.${table}, $${param}::jsonb) r
+       where (select count(*) from old_${table}) >= 0
+      returning *
+    )`;
+  return `${replace("teams", TEAM_COLS, first)},
+    ${replace("team_stats", STAT_COLS, first + 1)},
+    ${replace("matches", MATCH_COLS, first + 2)},
+    new_innings as (
+      insert into public.innings (match_id, ${INNINGS_COLS.join(", ")})
+      select m.id, ${INNINGS_COLS.map((c) => `r.${c}`).join(", ")}
+        from jsonb_array_elements($${first + 3}::jsonb) e
+        join new_matches m on m.match_key = e ->> 'match_key'
+        cross join lateral jsonb_populate_record(null::public.innings, e) r
+    )`;
+}
+
+function childParams(state: TournamentState): string[] {
+  const teams = state.teams.map((name, position) => ({
+    name,
+    position,
+    members: membersOf(name, state.members),
+  }));
+  const stats = Object.values(state.teamStats).map((s) => ({
+    team_name: s.teamName,
+    matches_played: s.matchesPlayed,
+    wins: s.wins,
+    losses: s.losses,
+    draws: s.draws,
+    no_results: s.noResults,
+    points: s.points,
+    total_runs_scored: s.totalRunsScored,
+    total_balls_faced: s.totalBallsFaced,
+    total_overs_played: s.totalOversPlayed,
+    total_runs_conceded: s.totalRunsConceded,
+    total_balls_bowled: s.totalBallsBowled,
+    total_overs_bowled: s.totalOversBowled,
+    batting_run_rate: s.battingRunRate,
+    bowling_run_rate: s.bowlingRunRate,
+    net_run_rate: s.netRunRate,
+    highest_score: s.highestScore,
+    lowest_score: s.lowestScore,
+    biggest_win_opponent: s.biggestWin?.opponent,
+    biggest_win_margin: s.biggestWin?.margin,
+    biggest_win_margin_type: s.biggestWin?.marginType,
+  }));
+  const matches = state.matches.map((m, i) => ({
+    match_key: m.id,
+    match_order: i,
+    team1: m.team1,
+    team2: m.team2,
+    round: m.round,
+    status: m.status,
+    venue: m.venue,
+    overs: m.overs,
+    max_wickets: m.maxWickets,
+    is_playoff: m.isPlayoff ?? false,
+    playoff_type: m.playoffType,
+    is_final: m.isFinal ?? false,
+    playoff_label: m.label,
+    phase: m.phase,
+    second_innings_started: m.secondInningsStarted ?? false,
+    toss_winner: m.toss?.tossWinner,
+    toss_decision: m.toss?.decision,
+    toss_loser: m.toss?.tossLoser,
+    result_winner: m.result?.winner,
+    result_loser: m.result?.loser,
+    result_is_draw: m.result?.isDraw,
+    result_is_no_result: m.result?.isNoResult,
+    result_margin_type: m.result?.marginType,
+    result_margin: m.result?.margin,
+    result_match_type: m.result?.matchType,
+  }));
+  const innings = state.matches.flatMap((m) =>
+    ([["team1", m.result?.team1Innings], ["team2", m.result?.team2Innings]] as const).flatMap(
+      ([slot, inn]) =>
+        inn
+          ? [{
+              match_key: m.id,
+              team_slot: slot,
+              team_name: inn.teamName,
+              runs: inn.runs,
+              wickets: inn.wickets,
+              overs: inn.overs,
+              balls_faced: inn.ballsFaced,
+              is_all_out: inn.isAllOut,
+              run_rate: inn.runRate,
+            }]
+          : [],
+    ),
+  );
+  return [teams, stats, matches, innings].map((rows) => JSON.stringify(rows));
+}
+
+/**
+ * Create a game with its fixtures, filed under the user's active club, and note
+ * that these club players turned out. A game's club never changes after this.
+ */
+export async function createGame(
   userId: string,
-  input: CreateTournamentInput,
-  clubId?: string | null,
+  name: string,
+  state: TournamentState,
+  players: string[],
+  preferredClubId: string | null,
 ): Promise<string> {
-  // Note: playoff_config is intentionally NOT written here — the playoff
-  // structure is chosen later in the setup wizard and persisted on the first
-  // Sync (see writeState). club_id is stamped once at birth: a game's club never
-  // changes, so writeState leaves it alone.
   const { rows } = await pool.query(
-    `insert into public.tournaments
-       (user_id, club_id, name, algorithm, playoff_format, max_overs,
-        max_wickets, is_generated, phase, status, scheduled_start)
-     values ($1, $2, $3, $4, $5, $6, $7, false, 'setup', 'setup', $8)
-     returning id`,
+    `with club as (
+       select id from public.clubs where user_id = $1
+        order by (id::text is not distinct from $2::text) desc, updated_at desc
+        limit 1
+     ),
+     game as (
+       insert into public.tournaments
+         (user_id, club_id, name, algorithm, playoff_format, playoff_config, max_overs,
+          max_wickets, is_generated, phase, status, trophy, scheduled_start, series_best_of)
+       values ($1, (select id from club), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       returning id
+     ),
+     played as (
+       update public.club_players cp set last_played_at = now()
+         from public.people pe
+        where cp.club_id in (select id from club) and cp.person_id = pe.id
+          and lower(pe.name) = any($15::text[])
+     ),
+     ${replaceChildren(16)}
+     select id from game`,
     [
       userId,
-      clubId ?? null,
-      input.name,
-      input.algorithm,
-      input.playoffFormat,
-      input.maxOvers,
-      input.maxWickets,
-      input.scheduledStart ?? null,
+      preferredClubId,
+      name,
+      state.algorithm,
+      state.playoffFormat,
+      state.playoffConfig ? JSON.stringify(state.playoffConfig) : null,
+      state.maxOvers,
+      state.maxWickets,
+      state.isGenerated,
+      state.phase,
+      deriveStatus(state),
+      state.trophy ? JSON.stringify(state.trophy) : null,
+      state.scheduledStart ?? null,
+      state.seriesBestOf,
+      players.map((p) => p.trim().toLowerCase()),
+      ...childParams(state),
     ],
   );
   return String(rows[0].id);
@@ -425,21 +609,32 @@ export async function deleteTournament(
   );
 }
 
-/** Update the parent row + replace all child rows on an open transaction client. */
-async function writeState(
-  client: PoolClient,
+/**
+ * Save the whole game as it stands (checks ownership, replaces every child).
+ * Returns the new `updated_at`, so the caller knows when it was last saved.
+ */
+export async function saveTournamentState(
   userId: string,
   id: string,
   state: TournamentState,
+  { finished = false } = {},
 ): Promise<string> {
-  const upd = await client.query(
-    `update public.tournaments
-        set algorithm = $1, playoff_format = $2, playoff_config = $3,
-            max_overs = $4, max_wickets = $5, is_generated = $6, phase = $7,
-            status = $8, winner = $9, trophy = $10,
-            scheduled_start = $11, scheduled_end = $12, series_best_of = $13
-      where id = $14 and user_id = $15
-      returning updated_at`,
+  // A decided game stays open until its win is saved, so the last score can
+  // still be corrected. Once finished, only a finishing save may touch it.
+  const status = deriveStatus(state);
+  const decided = status === "completed";
+  const { rows } = await pool.query(
+    `with game as (
+       update public.tournaments
+          set algorithm = $1, playoff_format = $2, playoff_config = $3,
+              max_overs = $4, max_wickets = $5, is_generated = $6, phase = $7,
+              status = $8, winner = $9, trophy = $10,
+              scheduled_start = $11, scheduled_end = $12, series_best_of = $13
+        where id = $14 and user_id = $15 and (status <> 'completed' or $16)
+        returning id, updated_at
+     ),
+     ${replaceChildren(17)}
+     select updated_at from game`,
     [
       state.algorithm,
       state.playoffFormat,
@@ -448,201 +643,20 @@ async function writeState(
       state.maxWickets,
       state.isGenerated,
       state.phase,
-      deriveStatus(state),
-      getTournamentWinner(state),
+      decided && !finished ? "in_progress" : status,
+      finished ? getTournamentWinner(state) : null,
       state.trophy ? JSON.stringify(state.trophy) : null,
       state.scheduledStart ?? null,
       state.scheduledEnd ?? null,
       state.seriesBestOf,
       id,
       userId,
+      finished && decided,
+      ...childParams(state),
     ],
   );
-  if (upd.rowCount === 0) {
-    throw new Error("Tournament not found or not owned by user");
+  if (rows.length === 0) {
+    throw new Error("Game not found, not yours, or already finished");
   }
-
-  // Replace children (innings cascade-delete with matches).
-  await client.query(`delete from public.teams where tournament_id = $1`, [id]);
-  await client.query(`delete from public.team_stats where tournament_id = $1`, [
-    id,
-  ]);
-  await client.query(`delete from public.matches where tournament_id = $1`, [
-    id,
-  ]);
-
-  await insertTeams(client, id, state.teams);
-  await insertTeamStats(client, id, state.teamStats);
-  await insertMatches(client, id, state.matches);
-
-  return new Date(upd.rows[0].updated_at as string).toISOString();
-}
-
-/**
- * Persist the whole tournament state (verifies ownership + full child replace,
- * all inside one transaction). Returns the new `updated_at` so the caller can
- * record when the tournament was last synced.
- */
-export async function saveTournamentState(
-  userId: string,
-  id: string,
-  state: TournamentState,
-): Promise<string> {
-  return withTransaction((client) => writeState(client, userId, id, state));
-}
-
-async function insertTeams(
-  client: PoolClient,
-  tournamentId: string,
-  teams: string[],
-): Promise<void> {
-  if (teams.length === 0) return;
-  const { placeholders, params } = buildValues(
-    teams.map((name, i) => [tournamentId, name, i]),
-  );
-  await client.query(
-    `insert into public.teams (tournament_id, name, position) values ${placeholders}`,
-    params,
-  );
-}
-
-async function insertTeamStats(
-  client: PoolClient,
-  tournamentId: string,
-  teamStats: Record<string, CricketTeamStats>,
-): Promise<void> {
-  const stats = Object.values(teamStats);
-  if (stats.length === 0) return;
-  const { placeholders, params } = buildValues(
-    stats.map((s) => [
-      tournamentId,
-      s.teamName,
-      s.matchesPlayed,
-      s.wins,
-      s.losses,
-      s.draws,
-      s.noResults,
-      s.points,
-      s.totalRunsScored,
-      s.totalBallsFaced,
-      s.totalOversPlayed,
-      s.totalRunsConceded,
-      s.totalBallsBowled,
-      s.totalOversBowled,
-      s.battingRunRate,
-      s.bowlingRunRate,
-      s.netRunRate,
-      s.highestScore ?? null,
-      s.lowestScore ?? null,
-      s.biggestWin?.opponent ?? null,
-      s.biggestWin?.margin ?? null,
-      s.biggestWin?.marginType ?? null,
-    ]),
-  );
-  await client.query(
-    `insert into public.team_stats
-       (tournament_id, team_name, matches_played, wins, losses, draws,
-        no_results, points, total_runs_scored, total_balls_faced,
-        total_overs_played, total_runs_conceded, total_balls_bowled,
-        total_overs_bowled, batting_run_rate, bowling_run_rate, net_run_rate,
-        highest_score, lowest_score, biggest_win_opponent, biggest_win_margin,
-        biggest_win_margin_type)
-     values ${placeholders}`,
-    params,
-  );
-}
-
-async function insertMatches(
-  client: PoolClient,
-  tournamentId: string,
-  matches: Match[],
-): Promise<void> {
-  if (matches.length === 0) return;
-
-  // 1. Insert all matches in one statement; `match_order` preserves ordering.
-  const matchInsert = buildValues(
-    matches.map((m, i) => [
-      tournamentId,
-      m.id,
-      i,
-      m.team1,
-      m.team2,
-      m.round,
-      m.status,
-      m.venue ?? null,
-      m.overs,
-      m.maxWickets,
-      m.isPlayoff ?? false,
-      m.playoffType ?? null,
-      m.isFinal ?? false,
-      m.label ?? null,
-      m.phase ?? null,
-      m.secondInningsStarted ?? false,
-      m.toss?.tossWinner ?? null,
-      m.toss?.decision ?? null,
-      m.toss?.tossLoser ?? null,
-      m.result?.winner ?? null,
-      m.result?.loser ?? null,
-      m.result?.isDraw ?? null,
-      m.result?.isNoResult ?? null,
-      m.result?.marginType ?? null,
-      m.result?.margin ?? null,
-      m.result?.matchType ?? null,
-    ]),
-  );
-  const inserted = await client.query(
-    `insert into public.matches
-       (tournament_id, match_key, match_order, team1, team2, round, status,
-        venue, overs, max_wickets, is_playoff, playoff_type, is_final,
-        playoff_label, phase, second_innings_started, toss_winner,
-        toss_decision, toss_loser, result_winner, result_loser, result_is_draw,
-        result_is_no_result, result_margin_type, result_margin,
-        result_match_type)
-     values ${matchInsert.placeholders}
-     returning id, match_key`,
-    matchInsert.params,
-  );
-
-  // Map the app's stable match id (match_key) → generated DB uuid. Row order
-  // from a multi-row insert isn't guaranteed, so we key off match_key.
-  const dbIdByMatchKey = new Map<string, string>();
-  for (const row of inserted.rows) {
-    dbIdByMatchKey.set(String(row.match_key), String(row.id));
-  }
-
-  // 2. Collect every innings across all matches and insert them in one go.
-  const inningsRows: unknown[][] = [];
-  for (const m of matches) {
-    const matchDbId = dbIdByMatchKey.get(m.id);
-    if (!matchDbId) continue;
-    const pairs: Array<{ slot: "team1" | "team2"; innings: InningsScore }> = [];
-    if (m.result?.team1Innings)
-      pairs.push({ slot: "team1", innings: m.result.team1Innings });
-    if (m.result?.team2Innings)
-      pairs.push({ slot: "team2", innings: m.result.team2Innings });
-    for (const { slot, innings } of pairs) {
-      inningsRows.push([
-        matchDbId,
-        slot,
-        innings.teamName,
-        innings.runs,
-        innings.wickets,
-        innings.overs,
-        innings.ballsFaced,
-        innings.isAllOut,
-        innings.runRate,
-      ]);
-    }
-  }
-
-  if (inningsRows.length > 0) {
-    const inningsInsert = buildValues(inningsRows);
-    await client.query(
-      `insert into public.innings
-         (match_id, team_slot, team_name, runs, wickets, overs, balls_faced,
-          is_all_out, run_rate)
-       values ${inningsInsert.placeholders}`,
-      inningsInsert.params,
-    );
-  }
+  return new Date(rows[0].updated_at as string).toISOString();
 }

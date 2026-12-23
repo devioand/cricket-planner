@@ -5,39 +5,46 @@ import {
   Box,
   Container,
   Flex,
-  Heading,
   HStack,
   Menu,
   Portal,
+  Spinner,
   Text,
 } from "@chakra-ui/react";
+import { startTransition, useTransition } from "react";
 import { Button } from "@/components/ui/button";
-import { ColorModeButton } from "@/components/ui/color-mode";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
+import { BrandLogo } from "@/components/brand/brand-mark";
 import { LuLogOut } from "react-icons/lu";
-import { authClient, useSession } from "@/lib/auth-client";
-import { isNavItemActive, NAV_ITEMS } from "./nav-items";
+import { toaster } from "@/components/ui/toaster";
+import { authClient } from "@/lib/auth-client";
+import { isNavItemActive, isGame, NAV_ITEMS, useHydratedSession } from "./nav-items";
 
 export function Header() {
   const pathname = usePathname();
   const router = useRouter();
-  const { data: session, isPending } = useSession();
+  const { data: session, isPending } = useHydratedSession();
+  const [leaving, startLeaving] = useTransition();
 
   const isAuthPage = pathname === "/login" || pathname === "/signup";
   const isAuthed = !!session;
 
-  // Inside a tournament, the tournament's own app bar takes over the top space
-  // (name, progress, sync + the theme toggle), so the generic nav is hidden.
-  if (pathname.startsWith("/tournament/round-robin/")) return null;
-  // Hold the Crease is a full-screen, floodlit game mode with its own bars.
-  if (pathname.startsWith("/crease/")) return null;
+  // Games are full screen, with their own bars.
+  if (isGame(pathname)) return null;
 
-  const handleSignOut = async () => {
-    await authClient.signOut();
-    router.push("/login");
-    router.refresh();
-  };
+  const handleSignOut = () =>
+    startLeaving(async () => {
+      const { error } = await authClient.signOut();
+      if (error) {
+        toaster.create({ type: "error", title: "Couldn’t sign out. Check your signal and try again." });
+        return;
+      }
+      startTransition(() => {
+        router.push("/login");
+        router.refresh();
+      });
+    });
 
   const homeHref = isAuthed ? "/" : "/login";
   const showNav = !isPending && isAuthed && !isAuthPage;
@@ -48,7 +55,8 @@ export function Header() {
       bg="bg.surface"
       borderBottomWidth="1px"
       borderBottomColor="border.default"
-      py={4}
+      pt="calc(16px + env(safe-area-inset-top))"
+      pb={4}
     >
       <Container maxW="7xl">
         <Flex justify="space-between" align="center">
@@ -57,22 +65,7 @@ export function Header() {
               href={homeHref}
               style={{ display: "flex", alignItems: "center" }}
             >
-              <Heading
-                size="lg"
-                lineHeight="1"
-                fontWeight="bold"
-                letterSpacing="-0.02em"
-                whiteSpace="nowrap"
-                transition="opacity 0.2s"
-                _hover={{ opacity: 0.85 }}
-              >
-                <Box as="span" color="fg.default">
-                  Cric
-                </Box>
-                <Box as="span" color="brand.500">
-                  Matrix
-                </Box>
-              </Heading>
+              <BrandLogo />
             </Link>
 
             {/* Desktop top nav. On mobile these live in the bottom tab bar. */}
@@ -107,7 +100,8 @@ export function Header() {
                     borderRadius="full"
                     cursor="pointer"
                     transition="opacity 0.2s, box-shadow 0.2s"
-                    aria-label="Account menu"
+                    aria-label={leaving ? "Signing out" : "Account menu"}
+                    aria-busy={leaving}
                     _hover={{ opacity: 0.85 }}
                     _focusVisible={{
                       outline: "2px solid",
@@ -116,9 +110,11 @@ export function Header() {
                     }}
                   >
                     <Avatar.Root size="sm" colorPalette="brand">
-                      <Avatar.Fallback
-                        name={session.user.name || session.user.email}
-                      />
+                      {leaving ? (
+                        <Spinner size="sm" />
+                      ) : (
+                        <Avatar.Fallback name={session.user.name || session.user.email} />
+                      )}
                       {session.user.image && (
                         <Avatar.Image src={session.user.image} />
                       )}
@@ -153,7 +149,6 @@ export function Header() {
                 </Portal>
               </Menu.Root>
             )}
-            <ColorModeButton />
           </HStack>
         </Flex>
       </Container>

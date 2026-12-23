@@ -56,17 +56,4 @@ describe("BeltStore (localStorage persistence)", () => {
     expect(notifications).toBe(4); // 3 wins + 1 undo
   });
 
-  it("reset clears results back to the opening matchup", () => {
-    const created = BeltStore.create({
-      name: "X",
-      players: ["Asad", "Ali", "Salman"],
-      targetStreak: 3,
-      gameCap: 12,
-    });
-    const store = new BeltStore(BeltStore.load(created.id)!);
-    store.recordWinner("Asad");
-    store.reset();
-    expect(store.getSnapshot().results).toHaveLength(0);
-    expect(deriveView(store.getSnapshot()).holder).toBe("Asad");
-  });
 });

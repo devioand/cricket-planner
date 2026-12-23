@@ -1,5 +1,8 @@
 "use client";
 
+import { BrandMark } from "@/components/brand/brand-mark";
+import { BRAND } from "@/lib/brand";
+import { teamLabel } from "@/lib/teams";
 import { forwardRef } from "react";
 import type {
   TournamentState,
@@ -126,11 +129,10 @@ export const FixtureCard = forwardRef<HTMLDivElement, FixtureCardProps>(
           style={{
             fontSize: 24,
             fontWeight: 700,
-            letterSpacing: 4,
             color: ACCENT,
           }}
         >
-          FIXTURE DRAFT
+          Fixtures
         </div>
 
         {/* Title */}
@@ -167,16 +169,16 @@ export const FixtureCard = forwardRef<HTMLDivElement, FixtureCardProps>(
         {groupMatches.length > 0 && (
           <>
             <SectionLabel>
-              {state.algorithm === "series" ? "SERIES" : "GROUP STAGE"} ·{" "}
-              {groupMatches.length} GAMES
+              {state.algorithm === "series" ? "Series" : "Everyone plays each other"} ·{" "}
+              {groupMatches.length} matches
             </SectionLabel>
             <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 22 }}>
               {groupMatches.map((m, i) => (
                 <MatchCardRow
                   key={m.id}
-                  tag={`GAME ${String(i + 1).padStart(2, "0")}`}
-                  left={m.team1}
-                  right={m.team2}
+                  tag={`${state.algorithm === "series" ? "Game" : "Match"} ${i + 1}`}
+                  left={teamLabel(m.team1)}
+                  right={teamLabel(m.team2)}
                   prob={predictWin(m.team1, m.team2, formData)}
                 />
               ))}
@@ -187,12 +189,12 @@ export const FixtureCard = forwardRef<HTMLDivElement, FixtureCardProps>(
         {/* Playoffs */}
         {playoffSpecs.length > 0 && (
           <>
-            <SectionLabel>PLAYOFFS · {playoffSummary(state)}</SectionLabel>
+            <SectionLabel>Playoffs · {playoffSummary(state)}</SectionLabel>
             <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 22 }}>
               {playoffSpecs.map((spec) => (
                 <MatchCardRow
                   key={spec.id}
-                  tag={spec.label.toUpperCase()}
+                  tag={spec.label}
                   left={describeSlot(spec.slot1, labelById)}
                   right={describeSlot(spec.slot2, labelById)}
                   isFinal={spec.isFinal}
@@ -217,8 +219,11 @@ export const FixtureCard = forwardRef<HTMLDivElement, FixtureCardProps>(
             fontWeight: 600,
           }}
         >
-          <span>{state.maxOvers} overs · {state.maxWickets} wkts</span>
-          <span>Cricket Planner</span>
+          <span>{state.maxOvers} overs · {state.maxWickets} wickets</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <BrandMark size={44} fixedTile="#2B0B13" />
+            {BRAND.name}
+          </span>
         </div>
       </div>
     );
@@ -231,7 +236,6 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
       style={{
         fontSize: 24,
         fontWeight: 700,
-        letterSpacing: 3,
         color: MUTED,
         marginTop: 46,
       }}
@@ -276,7 +280,6 @@ function MatchCardRow({
           textAlign: "center",
           fontSize: 20,
           fontWeight: 700,
-          letterSpacing: 3,
           color: isFinal ? GOLD : MUTED,
           marginBottom: 14,
         }}
@@ -363,7 +366,7 @@ function MatchCardRow({
                 color: MUTED,
               }}
             >
-              WINNING PREDICTION
+              Win chance
             </span>
             <span style={{ fontSize: 30, fontWeight: 800, color: TEXT }}>
               {100 - p1}%

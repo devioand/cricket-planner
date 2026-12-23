@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { BrandMark } from "@/components/brand/brand-mark";
 import { authClient, useSession } from "@/lib/auth-client";
 
 export default function LoginPage() {
@@ -43,7 +44,7 @@ export default function LoginPage() {
 
     const redirectTo =
       new URLSearchParams(window.location.search).get("redirect") ||
-      "/tournaments";
+      "/";
     router.push(redirectTo);
     router.refresh();
   };
@@ -68,9 +69,12 @@ export default function LoginPage() {
       >
         <VStack gap={6} align="stretch">
           <VStack gap={1} align="center">
+            <Box mb={3}>
+              <BrandMark size={72} />
+            </Box>
             <Heading size="lg">Welcome back</Heading>
             <Text fontSize="sm" color="fg.muted">
-              Sign in to manage your cricket tournaments.
+              Sign in to play with your people.
             </Text>
           </VStack>
 
@@ -91,7 +95,7 @@ export default function LoginPage() {
                   _placeholder={{ color: "fg.placeholder" }}
                   _focus={{
                     borderColor: "input.focusBorder",
-                    boxShadow: "0 0 0 1px var(--colors-input-focus-border)",
+                    boxShadow: "0 0 0 1px var(--chakra-colors-input-focus-border)",
                   }}
                 />
               </Field.Root>
@@ -111,13 +115,13 @@ export default function LoginPage() {
                   _placeholder={{ color: "fg.placeholder" }}
                   _focus={{
                     borderColor: "input.focusBorder",
-                    boxShadow: "0 0 0 1px var(--colors-input-focus-border)",
+                    boxShadow: "0 0 0 1px var(--chakra-colors-input-focus-border)",
                   }}
                 />
               </Field.Root>
 
               {error && (
-                <Text fontSize="sm" color={{ base: "red.500", _dark: "red.300" }}>
+                <Text fontSize="sm" color="red.fg">
                   {error}
                 </Text>
               )}
@@ -137,7 +141,7 @@ export default function LoginPage() {
           <Text fontSize="sm" color="fg.muted" textAlign="center">
             Don&apos;t have an account?{" "}
             <Link href="/signup">
-              <Text as="span" color={{ base: "brand.500", _dark: "brand.300" }} fontWeight="medium">
+              <Text as="span" color="brand.fg" fontWeight="medium">
                 Sign up
               </Text>
             </Link>

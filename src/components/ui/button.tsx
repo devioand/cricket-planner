@@ -6,11 +6,8 @@ import { Button as ChakraButton, ButtonProps } from "@chakra-ui/react";
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   function Button(props, ref) {
     const {
-      variant = "surface",
-      size = {
-        base: "sm",
-        md: "md",
-      },
+      variant = "solid",
+      size = "lg",
       colorPalette = "brand",
       ...rest
     } = props;
@@ -21,6 +18,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         variant={variant}
         size={size}
         colorPalette={colorPalette}
+        borderRadius="14px"
         {...rest}
       />
     );

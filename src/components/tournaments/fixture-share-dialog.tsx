@@ -100,12 +100,12 @@ export function FixtureShareDialog({
     try {
       const { shared } = await shareOrDownloadImage(dataUrl, filename, {
         title: name,
-        text: `${name} — fixtures`,
+        text: `${name} fixtures`,
       });
       if (!shared) {
         toaster.create({
           title: "Image downloaded",
-          description: "Sharing isn't supported here — attach the saved image.",
+          description: "Sharing isn't supported here. Attach the saved image.",
           type: "info",
           duration: 3500,
         });
@@ -195,7 +195,9 @@ export function FixtureShareDialog({
                     colorPalette="brand"
                     size="lg"
                     onClick={handleShare}
-                    disabled={!dataUrl || rendering}
+                    loading={rendering}
+                    loadingText="Making the image"
+                    disabled={!dataUrl}
                   >
                     <LuShare2 /> Share
                   </Button>

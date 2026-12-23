@@ -113,180 +113,78 @@ const config = defineConfig({
         },
       },
     },
+    // One floodlit look everywhere: deep maroon ground, earned gold for anything
+    // you can press. There is no light mode, so every token has a single value.
     semanticTokens: {
       colors: {
-        // Brand palette semantic tokens — required so `colorPalette="brand"`
-        // and brand.solid/fg/muted/subtle/emphasized resolve like Chakra's
-        // built-in palettes (which is what the old `blue` usages relied on).
         brand: {
-          solid: { value: { base: "{colors.brand.500}", _dark: "{colors.brand.400}" } },
-          contrast: { value: { base: "white", _dark: "white" } },
-          fg: { value: { base: "{colors.brand.700}", _dark: "{colors.brand.300}" } },
-          muted: { value: { base: "{colors.brand.100}", _dark: "{colors.brand.900}" } },
-          subtle: { value: { base: "{colors.brand.50}", _dark: "{colors.brand.950}" } },
-          emphasized: { value: { base: "{colors.brand.200}", _dark: "{colors.brand.800}" } },
-          focusRing: { value: { base: "{colors.brand.500}", _dark: "{colors.brand.400}" } },
+          solid: { value: "{colors.gold.300}" },
+          contrast: { value: "{colors.brand.950}" },
+          fg: { value: "{colors.gold.300}" },
+          muted: { value: "{colors.brand.700}" },
+          subtle: { value: "{colors.brand.800}" },
+          emphasized: { value: "{colors.brand.600}" },
+          focusRing: { value: "{colors.gold.300}" },
+          border: { value: "{colors.gold.300}" },
         },
-        // Background tokens
+        gray: {
+          solid: { value: "{colors.brand.700}" },
+          contrast: { value: "{colors.gold.50}" },
+          fg: { value: "{colors.brand.100}" },
+          muted: { value: "{colors.brand.700}" },
+          subtle: { value: "{colors.brand.800}" },
+          emphasized: { value: "{colors.brand.700}" },
+          focusRing: { value: "{colors.gold.300}" },
+          border: { value: "{colors.brand.700}" },
+        },
+        red: {
+          solid: { value: "{colors.brand.400}" },
+          contrast: { value: "{colors.brand.950}" },
+          fg: { value: "{colors.red.300}" },
+          muted: { value: "{colors.red.900}" },
+          subtle: { value: "{colors.red.950}" },
+          emphasized: { value: "{colors.red.800}" },
+          focusRing: { value: "{colors.red.300}" },
+          border: { value: "{colors.red.800}" },
+        },
         bg: {
-          canvas: {
-            value: { base: "{colors.gray.50}", _dark: "{colors.gray.950}" },
-          },
-          surface: {
-            value: { base: "{colors.white}", _dark: "{colors.gray.900}" },
-          },
-          subtle: {
-            value: { base: "{colors.gray.50}", _dark: "{colors.gray.800}" },
-          },
-          muted: {
-            value: { base: "{colors.gray.100}", _dark: "{colors.gray.700}" },
-          },
+          DEFAULT: { value: "{colors.brand.950}" },
+          canvas: { value: "{colors.brand.950}" },
+          surface: { value: "{colors.brand.950}" },
+          subtle: { value: "{colors.brand.900}" },
+          panel: { value: "{colors.brand.900}" },
+          muted: { value: "{colors.brand.800}" },
+          selected: { value: "{colors.brand.800}" },
+          emphasized: { value: "{colors.brand.700}" },
         },
-
-        // Foreground/text tokens
         fg: {
-          default: {
-            value: { base: "{colors.gray.900}", _dark: "{colors.gray.100}" },
-          },
-          muted: {
-            value: { base: "{colors.gray.600}", _dark: "{colors.gray.400}" },
-          },
-          subtle: {
-            value: { base: "{colors.gray.500}", _dark: "{colors.gray.700}" },
-          },
-          disabled: {
-            value: { base: "{colors.gray.400}", _dark: "{colors.gray.600}" },
-          },
-          placeholder: {
-            value: { base: "{colors.gray.400}", _dark: "{colors.gray.600}" },
-          },
+          DEFAULT: { value: "{colors.gold.50}" },
+          default: { value: "{colors.gold.50}" },
+          muted: { value: "{colors.brand.200}" },
+          subtle: { value: "{colors.brand.300}" },
+          disabled: { value: "{colors.brand.400}" },
+          placeholder: { value: "{colors.brand.300}" },
+          error: { value: "{colors.brand.300}" },
         },
-
-        // Border tokens
         border: {
-          default: {
-            value: { base: "{colors.gray.200}", _dark: "{colors.gray.700}" },
-          },
-          subtle: {
-            value: { base: "{colors.gray.100}", _dark: "{colors.gray.800}" },
-          },
-          muted: {
-            value: { base: "{colors.gray.300}", _dark: "{colors.gray.600}" },
-          },
-          emphasized: {
-            value: { base: "{colors.gray.400}", _dark: "{colors.gray.500}" },
-          },
+          DEFAULT: { value: "{colors.brand.700}" },
+          default: { value: "{colors.brand.700}" },
+          subtle: { value: "{colors.brand.800}" },
+          muted: { value: "{colors.brand.700}" },
+          emphasized: { value: "{colors.brand.600}" },
         },
-
-        // Color palette semantic tokens
-        colorPalette: {
-          50: {
-            value: {
-              base: "{colors.colorPalette.50}",
-              _dark: "{colors.colorPalette.950}",
-            },
-          },
-          100: {
-            value: {
-              base: "{colors.colorPalette.100}",
-              _dark: "{colors.colorPalette.900}",
-            },
-          },
-          200: {
-            value: {
-              base: "{colors.colorPalette.200}",
-              _dark: "{colors.colorPalette.800}",
-            },
-          },
-          300: {
-            value: {
-              base: "{colors.colorPalette.300}",
-              _dark: "{colors.colorPalette.700}",
-            },
-          },
-          400: {
-            value: {
-              base: "{colors.colorPalette.400}",
-              _dark: "{colors.colorPalette.600}",
-            },
-          },
-          500: { value: "{colors.colorPalette.500}" },
-          600: {
-            value: {
-              base: "{colors.colorPalette.600}",
-              _dark: "{colors.colorPalette.400}",
-            },
-          },
-          700: {
-            value: {
-              base: "{colors.colorPalette.700}",
-              _dark: "{colors.colorPalette.300}",
-            },
-          },
-          800: {
-            value: {
-              base: "{colors.colorPalette.800}",
-              _dark: "{colors.colorPalette.200}",
-            },
-          },
-          900: {
-            value: {
-              base: "{colors.colorPalette.900}",
-              _dark: "{colors.colorPalette.100}",
-            },
-          },
-          950: {
-            value: {
-              base: "{colors.colorPalette.950}",
-              _dark: "{colors.colorPalette.50}",
-            },
-          },
-        },
-
-        // Component specific semantic tokens
         card: {
-          bg: {
-            value: { base: "{colors.white}", _dark: "{colors.gray.900}" },
-          },
-          border: {
-            value: { base: "{colors.gray.200}", _dark: "{colors.gray.700}" },
-          },
-          selected: {
-            value: {
-              base: "{colors.colorPalette.500}",
-              _dark: "{colors.colorPalette.600}",
-            },
-          },
-          selectedBorder: {
-            value: {
-              base: "{colors.colorPalette.300}",
-              _dark: "{colors.colorPalette.300}",
-            },
-          },
+          bg: { value: "{colors.brand.900}" },
+          border: { value: "{colors.brand.700}" },
         },
-
         input: {
-          bg: {
-            value: { base: "{colors.white}", _dark: "{colors.gray.800}" },
-          },
-          border: {
-            value: { base: "{colors.gray.300}", _dark: "{colors.gray.600}" },
-          },
-          focusBorder: {
-            value: { base: "{colors.brand.500}", _dark: "{colors.brand.400}" },
-          },
+          bg: { value: "{colors.brand.900}" },
+          border: { value: "{colors.brand.700}" },
+          focusBorder: { value: "{colors.gold.300}" },
         },
-
         dialog: {
-          bg: {
-            value: { base: "{colors.white}", _dark: "{colors.gray.900}" },
-          },
-          backdrop: {
-            value: {
-              base: "{colors.blackAlpha.400}",
-              _dark: "{colors.blackAlpha.600}",
-            },
-          },
+          bg: { value: "{colors.brand.900}" },
+          backdrop: { value: "{colors.blackAlpha.700}" },
         },
       },
     },

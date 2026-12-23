@@ -1,195 +1,213 @@
 "use client";
 
-import {
-  Box,
-  Heading,
-  HStack,
-  Input,
-  NumberInput,
-  Text,
-  VStack,
-} from "@chakra-ui/react";
+import { Box, chakra, Grid, Heading, HStack, Text, VStack } from "@chakra-ui/react";
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { LuSwords } from "react-icons/lu";
-import { Button } from "@/components/ui/button";
-import { TeamListEditor } from "@/components/tournaments/wizard/team-list-editor";
-import { BOTTOM_NAV_HEIGHT, useNavVisible } from "@/components/layout/nav-items";
-import { BeltStore } from "@/lib/hold-the-belt/belt-store";
+import { LuPlay, LuShuffle, LuSwords } from "react-icons/lu";
+import {
+  DrawList,
+  PlayerPicker,
+  PrimaryButton,
+  SectionTitle,
+  ShuffleButton,
+  TopBar,
+  useGo,
+} from "@/components/quick-game/kit";
+import {
+  C,
+  CreaseFooter,
+  CreaseScreen,
+  HEADING_FONT,
+} from "@/components/hold-the-crease/crease-theme";
+import { BeltStore, beltName } from "@/lib/hold-the-belt/belt-store";
+import { shuffle } from "@/lib/hold-the-crease/engine";
 
 const MIN_PLAYERS = 3;
 const MAX_PLAYERS = 8;
+const STREAKS = [2, 3, 4, 5];
+const CAPS = [8, 12, 16, 20, 30];
 
-export function BeltSetup() {
-  const router = useRouter();
-  const navVisible = useNavVisible();
-  const [name, setName] = useState("");
+const Btn = chakra("button");
+
+export function BeltSetup({ regulars = [] }: { regulars?: string[] }) {
+  const [step, setStep] = useState<"form" | "draw">("form");
   const [players, setPlayers] = useState<string[]>([]);
   const [target, setTarget] = useState(3);
   const [cap, setCap] = useState(12);
-  const [starting, setStarting] = useState(false);
+  const [order, setOrder] = useState<string[]>([]);
+  const [deal, setDeal] = useState(0);
+  const [starting, go] = useGo();
 
-  const count = players.length;
-  const valid =
-    name.trim().length > 0 &&
-    count >= MIN_PLAYERS &&
-    count <= MAX_PLAYERS &&
-    target >= 2 &&
-    cap >= target;
-
+  const missing = MIN_PLAYERS - players.length;
+  const draw = () => {
+    setOrder(shuffle(players));
+    setDeal((d) => d + 1);
+    setStep("draw");
+  };
   const start = () => {
-    if (!valid || starting) return;
-    setStarting(true);
+    if (starting) return;
     const session = BeltStore.create({
-      name: name.trim(),
-      players,
+      name: beltName(),
+      players: order,
       targetStreak: target,
       gameCap: cap,
     });
-    router.push(`/belt/${session.id}`);
+    go(() => `/belt/${session.id}`);
   };
 
-  return (
-    <Box p={{ base: 4, md: 8 }} maxW="600px" mx="auto" w="full" pb="112px">
-      <VStack align="stretch" gap={6}>
-        <VStack align="stretch" gap={1}>
-          <HStack gap={2} color="fg.default">
-            <Box color="brand.solid" fontSize="xl" lineHeight="1">
-              <LuSwords />
-            </Box>
-            <Heading size={{ base: "lg", md: "xl" }}>Hold the Belt</Heading>
+  if (step === "draw") {
+    return (
+      <CreaseScreen>
+        <TopBar onBack={() => setStep("form")} label={`${target} in a row wins`} />
+        <VStack align="stretch" gap={1} pt={4} pb={5}>
+          <Heading
+            fontFamily={HEADING_FONT}
+            fontWeight="800"
+            fontSize="34px"
+            lineHeight="1.02"
+            textTransform="uppercase"
+            letterSpacing="-0.02em"
+          >
+            Who starts
+          </Heading>
+          <Text fontSize="15px" color={C.textMuted}>
+            Drawn at random. Not happy? Shuffle again.
+          </Text>
+        </VStack>
+        <Box pb={6}>
+          <DrawList
+            key={deal}
+            order={order}
+            players={order}
+            describe={(i) =>
+              i === 0
+                ? "Starts with the belt"
+                : i === 1
+                  ? "First challenger"
+                  : i === 2
+                    ? "Next in line"
+                    : `Waiting, ${i - 1} in the queue`
+            }
+          />
+        </Box>
+        <CreaseFooter>
+          <HStack gap={2.5}>
+            <ShuffleButton onClick={draw} />
+            <PrimaryButton onClick={start} busy={starting && "Starting"}>
+              <LuPlay size={20} />
+              Start the game
+            </PrimaryButton>
           </HStack>
-          <Text fontSize="sm" color="fg.muted">
-            Winner stays on. Stack up a streak, hold the belt — settle who&apos;s
-            the boss.
+        </CreaseFooter>
+      </CreaseScreen>
+    );
+  }
+
+  return (
+    <CreaseScreen>
+      <TopBar href="/belt" label="New game" />
+
+      <VStack gap={1.5} pt={2} pb={5} textAlign="center">
+        <Box w="60px" h="60px" borderRadius="full" bg={C.gold} color={C.ground} display="grid" placeItems="center">
+          <LuSwords size={30} strokeWidth={2.2} />
+        </Box>
+        <Heading
+          as="h1"
+          fontFamily={HEADING_FONT}
+          fontWeight="800"
+          fontSize="32px"
+          lineHeight="1"
+          letterSpacing="-0.02em"
+          textTransform="uppercase"
+          mt={1}
+        >
+          Hold the Belt
+        </Heading>
+        <Text fontSize="15px" color={C.textMuted}>
+          Winner stays on, loser joins the queue.
+        </Text>
+      </VStack>
+
+      <VStack align="stretch" gap={6} pb={6}>
+        <PlayerPicker
+          players={players}
+          onChange={setPlayers}
+          regulars={regulars}
+          max={MAX_PLAYERS}
+          hint={`${MIN_PLAYERS}–${MAX_PLAYERS} players. Best with 3 to 5.`}
+        />
+
+        <VStack align="stretch" gap={2.5}>
+          <SectionTitle>Wins in a row</SectionTitle>
+          <Choices label="Wins in a row" options={STREAKS} value={target} onChange={setTarget} />
+          <Text fontSize="13px" color={C.textMuted}>
+            Win {target} games back to back and the belt is yours.
           </Text>
         </VStack>
 
-        {/* Name */}
-        <Box>
-          <Text fontSize="sm" fontWeight="medium" mb={2} color="fg.default">
-            Session name
+        <VStack align="stretch" gap={2.5}>
+          <SectionTitle>Most games</SectionTitle>
+          <Choices label="Most games" options={CAPS} value={cap} onChange={setCap} />
+          <Text fontSize="13px" color={C.textMuted}>
+            If nobody has done it after {cap} games, the longest run wins.
           </Text>
-          <Input
-            placeholder="e.g. Friday Night Belt"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={60}
-            size="lg"
-            autoFocus
-            bg="input.bg"
-            borderColor="input.border"
-            color="fg.default"
-            _placeholder={{ color: "fg.placeholder" }}
-          />
-        </Box>
-
-        {/* Players */}
-        <Box>
-          <Text fontSize="sm" fontWeight="medium" mb={2} color="fg.default">
-            Players / teams ({count})
-          </Text>
-          <TeamListEditor teams={players} onChange={setPlayers} />
-          <Text fontSize="xs" color="fg.muted" mt={2}>
-            {MIN_PLAYERS}–{MAX_PLAYERS} players. Best with 3–5 on one pitch.
-          </Text>
-        </Box>
-
-        {/* Rules */}
-        <HStack gap={4} align="stretch">
-          <NumberField
-            label="Win streak"
-            helper="wins in a row to take the belt"
-            value={target}
-            min={2}
-            max={6}
-            onChange={setTarget}
-          />
-          <NumberField
-            label="Game cap"
-            helper="longest reign wins if reached"
-            value={cap}
-            min={target}
-            max={40}
-            onChange={setCap}
-          />
-        </HStack>
+        </VStack>
       </VStack>
 
-      {/* Sticky start — clears the mobile tab bar (incl. the home-bar inset). */}
-      <Box
-        position="fixed"
-        bottom={{ base: navVisible ? BOTTOM_NAV_HEIGHT : 0, md: 0 }}
-        left={0}
-        right={0}
-        bg="bg.panel"
-        borderTopWidth={1}
-        borderColor="border.default"
-        px={4}
-        pt={3}
-        pb={{
-          base: navVisible ? 3 : "calc(var(--chakra-spacing-3) + env(safe-area-inset-bottom))",
-          md: 3,
-        }}
-        zIndex={10}
-      >
-        <Box maxW="600px" mx="auto">
-          <Button
-            onClick={start}
-            disabled={!valid}
-            loading={starting}
-            colorPalette="brand"
-            w="full"
-            size="lg"
-          >
-            🥊 Start the belt
-          </Button>
-        </Box>
-      </Box>
-    </Box>
+      <CreaseFooter>
+        <PrimaryButton onClick={draw} disabled={missing > 0}>
+          <LuShuffle size={22} />
+          {missing > 0
+            ? `Add ${missing} more player${missing === 1 ? "" : "s"}`
+            : "Draw who starts"}
+        </PrimaryButton>
+      </CreaseFooter>
+    </CreaseScreen>
   );
 }
 
-function NumberField({
+function Choices({
   label,
-  helper,
+  options,
   value,
-  min,
-  max,
   onChange,
 }: {
   label: string;
-  helper: string;
+  options: number[];
   value: number;
-  min: number;
-  max: number;
   onChange: (n: number) => void;
 }) {
   return (
-    <Box flex="1">
-      <Text fontSize="sm" fontWeight="medium" mb={2} color="fg.default">
-        {label}
-      </Text>
-      <NumberInput.Root
-        value={value.toString()}
-        min={min}
-        max={max}
-        onValueChange={(d) => {
-          const v = parseInt(d.value);
-          if (!isNaN(v)) onChange(v);
-        }}
-        size="lg"
-      >
-        <NumberInput.Control />
-        <NumberInput.Input
-          bg="input.bg"
-          borderColor="input.border"
-          color="fg.default"
-        />
-      </NumberInput.Root>
-      <Text fontSize="xs" color="fg.muted" mt={1}>
-        {helper}
-      </Text>
-    </Box>
+    <Grid
+      templateColumns={`repeat(${options.length}, minmax(0, 1fr))`}
+      gap={1.5}
+      p={1}
+      borderRadius="14px"
+      bg={C.surface}
+      role="radiogroup"
+      aria-label={label}
+    >
+      {options.map((n) => {
+        const on = n === value;
+        return (
+          <Btn
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(n)}
+            h="44px"
+            borderRadius="10px"
+            bg={on ? C.gold : "transparent"}
+            color={on ? C.ground : C.textSoft}
+            fontFamily={HEADING_FONT}
+            fontWeight={on ? "800" : "700"}
+            fontSize="16px"
+            cursor="pointer"
+          >
+            {n}
+          </Btn>
+        );
+      })}
+    </Grid>
   );
 }

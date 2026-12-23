@@ -1,14 +1,42 @@
+import { GamesHome } from "@/components/games/games-home";
+import { championOf } from "@/lib/hold-the-belt/records";
+import { formatClock } from "@/lib/hold-the-crease/engine";
+import { deriveRecords } from "@/lib/hold-the-crease/records";
+import { finishedGames } from "@/lib/people";
+import { listBeltGames } from "@/lib/repositories/belt-repository";
+import { listCreaseGames } from "@/lib/repositories/crease-repository";
+import { listPlayedGames, listTournaments } from "@/lib/repositories/tournament-repository";
 import { requireUser } from "@/lib/session";
-import { listTournaments } from "@/lib/repositories/tournament-repository";
-import { HomeDashboard } from "@/components/tournaments/home-dashboard";
+import { joinNames } from "@/lib/teams";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  // Club-agnostic for now: Home shows every club's games (clubs are just saved
-  // name lists at this stage — see clubs-foundation-ships).
   const user = await requireUser();
-  const tournaments = await listTournaments(user.id);
+  const [tournaments, played, crease, belts] = await Promise.all([
+    listTournaments(user.id),
+    listPlayedGames(user.id),
+    listCreaseGames(user.id),
+    listBeltGames(user.id),
+  ]);
+  const finished = finishedGames(played, crease, belts);
+  const holder = (game: "cup" | "score") => {
+    const last = finished.find((g) => g.game === game);
+    return last && joinNames(last.winners);
+  };
+  const stay = deriveRecords(crease).longestStay;
+  const belt = belts.find((b) => championOf(b));
 
-  return <HomeDashboard tournaments={tournaments} />;
+  return (
+    <GamesHome
+      open={tournaments.filter((t) => t.status !== "completed")}
+      wins={finished.slice(0, 3)}
+      holders={{
+        cup: holder("cup") && `Held by ${holder("cup")}`,
+        score: holder("score") && `Last won by ${holder("score")}`,
+        crease: stay ? `${stay.player}, ${formatClock(stay.value)} to beat` : undefined,
+        belt: belt && `Held by ${championOf(belt)}`,
+      }}
+    />
+  );
 }

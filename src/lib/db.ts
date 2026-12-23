@@ -1,11 +1,15 @@
+import net from "node:net";
 import { Pool } from "pg";
+
+// Node gives each address of a host 250ms to answer, which a far-away database
+// or a slow network misses now and then, failing the whole page.
+net.setDefaultAutoSelectFamilyAttemptTimeout(3000);
 
 /**
  * Single shared Postgres connection pool for the whole app.
  *
  * The same pool backs both Better Auth (authentication tables) and the
- * tournament data layer, so we get one place to manage connections and
- * transactional writes.
+ * tournament data layer, so we get one place to manage connections.
  *
  * We cache the pool on `globalThis` so Next.js hot-reloading in development
  * doesn't open a new pool (and leak connections) on every change.
@@ -19,12 +23,19 @@ if (!connectionString) {
 }
 
 function createPool(): Pool {
-  return new Pool({
+  const created = new Pool({
     connectionString,
     // The Neon pooler requires TLS.
     ssl: { rejectUnauthorized: false },
     max: 10,
+    // Connecting from a laptop takes seconds, so keep connections between taps.
+    // Live, a paused server would wake up holding dead ones, so let them go.
+    idleTimeoutMillis: process.env.NODE_ENV === "production" ? 10_000 : 240_000,
   });
+  // The database drops idle connections. Unheard, that error would end the
+  // process; the pool replaces the connection by itself.
+  created.on("error", (e) => console.warn("Idle database connection dropped:", e.message));
+  return created;
 }
 
 const globalForDb = globalThis as unknown as { __pgPool?: Pool };
@@ -33,26 +44,4 @@ export const pool: Pool = globalForDb.__pgPool ?? createPool();
 
 if (process.env.NODE_ENV !== "production") {
   globalForDb.__pgPool = pool;
-}
-
-/**
- * Run a function inside a single transaction, committing on success and
- * rolling back on any error. The callback receives a dedicated client that
- * MUST be used for every query in the transaction.
- */
-export async function withTransaction<T>(
-  fn: (client: import("pg").PoolClient) => Promise<T>
-): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await fn(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
 }

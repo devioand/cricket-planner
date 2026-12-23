@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, chakra, Grid, Heading, HStack, Text, VStack } from "@chakra-ui/react";
+import { Box, chakra, Grid, HStack, Text, VStack } from "@chakra-ui/react";
 import {
   type ReactNode,
   useCallback,
@@ -9,13 +9,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   LuArrowUp,
   LuCrown,
   LuFlag,
-  LuHouse,
   LuPause,
   LuPlay,
   LuShare2,
@@ -34,7 +31,13 @@ import {
   shareOrDownloadImage,
   slugify,
 } from "@/components/tournaments/share/capture";
+import {
+  deleteCreaseGameAction,
+  getCreaseGameAction,
+  saveCreaseGameAction,
+} from "@/app/crease/actions";
 import { CreaseStore } from "@/lib/hold-the-crease/crease-store";
+import { type BrokenRecord, finishedAt } from "@/lib/hold-the-crease/records";
 import {
   capReached,
   deriveAwards,
@@ -44,8 +47,19 @@ import {
   runsOf,
 } from "@/lib/hold-the-crease/engine";
 import type { CreaseSession, CreaseView, HowOut } from "@/lib/hold-the-crease/types";
+import { buzz, useWakeLock } from "@/components/quick-game/device";
 import { CreaseShareCard } from "./crease-share-card";
-import { PrimaryButton } from "./crease-setup";
+import {
+  BigTitle,
+  BusyLabel,
+  DeleteGame,
+  HomeButton,
+  PrimaryButton,
+  PrimaryLink,
+  QuietLink,
+  useGo,
+} from "@/components/quick-game/kit";
+import { GameLoading } from "@/components/quick-game/loading";
 import {
   C,
   CreaseFooter,
@@ -66,13 +80,28 @@ export function CreasePlay({ id }: { id: string }) {
 
   useEffect(() => {
     const session = CreaseStore.load(id);
-    if (session) setStore(new CreaseStore(session));
-    else setNotFound(true);
+    if (session) {
+      setStore(new CreaseStore(session));
+      return;
+    }
+    // Not on this phone: it may be a finished game saved from another one.
+    let cancelled = false;
+    getCreaseGameAction(id)
+      .catch(() => null)
+      .then((remote) => {
+        if (cancelled) return;
+        if (!remote) return setNotFound(true);
+        CreaseStore.markSynced(remote.id);
+        setStore(new CreaseStore(remote));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   if (notFound) return <CreaseMissing />;
-  if (!store) return <CreaseScreen>{null}</CreaseScreen>;
-  return <CreasePlayInner store={store} />;
+  if (!store) return <GameLoading />;
+  return <CreasePlayInner key={store.getSnapshot().id} store={store} />;
 }
 
 // ── Clock + device helpers ───────────────────────────────────────────────────
@@ -87,37 +116,6 @@ function useNow(active: boolean): number {
     return () => clearInterval(t);
   }, [active]);
   return now;
-}
-
-/** Keep the screen awake while a batter is in (where the browser allows it). */
-function useWakeLock(active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    type Sentinel = { release: () => Promise<void> };
-    const nav = navigator as Navigator & {
-      wakeLock?: { request: (t: "screen") => Promise<Sentinel> };
-    };
-    let lock: Sentinel | null = null;
-    let cancelled = false;
-    const acquire = () => {
-      nav.wakeLock
-        ?.request("screen")
-        .then((l) => {
-          if (cancelled) l.release().catch(() => {});
-          else lock = l;
-        })
-        .catch(() => {});
-    };
-    acquire();
-    // The lock drops when the tab hides; take it back on return.
-    const onVis = () => document.visibilityState === "visible" && acquire();
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      cancelled = true;
-      document.removeEventListener("visibilitychange", onVis);
-      lock?.release().catch(() => {});
-    };
-  }, [active]);
 }
 
 let audioCtx: AudioContext | null = null;
@@ -147,14 +145,6 @@ function tone(freqs: number[], dur = 0.18, gain = 0.18) {
     // sound is a nicety; never break the game for it
   }
 }
-const buzz = (pattern: number | number[]) => {
-  try {
-    navigator.vibrate?.(pattern);
-  } catch {
-    // unsupported
-  }
-};
-
 function useMuted(): [boolean, () => void] {
   const [muted, setMuted] = useState(false);
   useEffect(() => {
@@ -248,43 +238,6 @@ function GameTopBar({ left, right }: { left: ReactNode; right?: ReactNode }) {
       {left}
       {right}
     </HStack>
-  );
-}
-
-function HomeButton() {
-  return (
-    <Link href="/" aria-label="Home">
-      <Box
-        w="44px"
-        h="44px"
-        borderRadius="full"
-        borderWidth="1px"
-        borderColor={C.line}
-        bg={C.surface}
-        color={C.text}
-        display="flex"
-        alignItems="center"
-        justifyContent="center"
-      >
-        <LuHouse size={18} />
-      </Box>
-    </Link>
-  );
-}
-
-function BigTitle({ children, size = "34px" }: { children: ReactNode; size?: string }) {
-  return (
-    <Heading
-      fontFamily={HEADING_FONT}
-      fontWeight="800"
-      fontSize={size}
-      lineHeight="1.02"
-      letterSpacing="-0.02em"
-      textTransform="uppercase"
-      color={C.text}
-    >
-      {children}
-    </Heading>
   );
 }
 
@@ -1008,7 +961,7 @@ function Between({
   return (
     <CreaseScreen>
       <GameTopBar
-        left={<HomeButton />}
+        left={<HomeButton href="/crease" label="Hold the Crease home" />}
         right={
           <HStack gap={3}>
             <Text fontSize="13px" color={C.textMuted} letterSpacing="0.06em" textTransform="uppercase">
@@ -1145,18 +1098,44 @@ function Champion({
   view: CreaseView;
   store: CreaseStore;
 }) {
-  const router = useRouter();
   const awards = deriveAwards(session);
   const champ = view.standings[0];
   const second = view.standings[1];
   const cardRef = useRef<HTMLDivElement>(null);
   const [sharing, setSharing] = useState(false);
+  const [saveState, setSaveState] = useState<"saving" | "saved" | "local">("saving");
+  const [broken, setBroken] = useState<BrokenRecord[]>([]);
+  const [leaving, go] = useGo();
+
+  // The game is over, so keep it: save to the account (retried from the crease
+  // home if there's no signal).
+  useEffect(() => {
+    if (CreaseStore.isSynced(session.id)) {
+      setSaveState("saved");
+      return;
+    }
+    let cancelled = false;
+    saveCreaseGameAction(session)
+      .catch(() => ({ ok: false, broken: [] as BrokenRecord[] }))
+      .then((res) => {
+        if (res.ok) CreaseStore.markSynced(session.id);
+        if (cancelled) return;
+        setSaveState(res.ok ? "saved" : "local");
+        setBroken(res.broken);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
   const date = new Date(session.createdAt).toLocaleDateString(undefined, {
     day: "numeric",
     month: "short",
   });
 
   useEffect(() => {
+    // Celebrate the finish, not every later look back at the result.
+    if (Date.now() - finishedAt(session) > 60_000) return;
     let cancelled = false;
     import("canvas-confetti")
       .then((m) => {
@@ -1173,7 +1152,7 @@ function Champion({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [session]);
 
   const share = async () => {
     const node = cardRef.current;
@@ -1200,7 +1179,11 @@ function Champion({
     }
   };
 
-  const podium = [view.standings[1], view.standings[0], view.standings[2]];
+  // Two players: no empty third step, so the pair stays centred.
+  const podium = [view.standings[1], view.standings[0], view.standings[2]].slice(
+    0,
+    Math.max(2, Math.min(3, view.standings.length)),
+  );
   const heights = ["96px", "128px", "72px"];
   const fills = [C.goldDeep, C.gold, C.goldDark];
   const places = [2, 1, 3];
@@ -1219,7 +1202,7 @@ function Champion({
   return (
     <CreaseScreen>
       <GameTopBar
-        left={<HomeButton />}
+        left={<HomeButton href="/crease" label="Hold the Crease home" />}
         right={
           <Text fontSize="13px" color={C.textMuted} letterSpacing="0.06em" textTransform="uppercase">
             Full time · {session.rounds} round{session.rounds === 1 ? "" : "s"}
@@ -1240,6 +1223,15 @@ function Champion({
           {second && !view.coChampions.length ? ` · won by ${formatClock(champ.totalMs - second.totalMs)}` : ""}
         </Text>
       </VStack>
+
+      {broken.length > 0 && (
+        <HStack mt={4} gap={2.5} px={4} py={3} borderRadius="16px" bg={C.gold} color={C.ground} role="status">
+          <LuCrown size={22} />
+          <Text fontWeight="600" fontSize="15px">
+            New record: {broken.map((b) => RECORD_LABEL[b]).join(", ")}
+          </Text>
+        </HStack>
+      )}
 
       <HStack mt={5} align="end" justify="center" gap={2} h="200px">
         {podium.map((r, i) =>
@@ -1303,11 +1295,33 @@ function Champion({
         </VStack>
       )}
 
+      <Scorecard session={session} />
+
+      <VStack gap={0} pt={3} pb={5}>
+        <Text fontSize="13px" color={C.textMuted} role="status">
+          {saveState === "saved"
+            ? "Saved to your account"
+            : saveState === "saving"
+              ? "Saving to your account"
+              : "Saved on this phone. It uploads when you’re back online"}
+        </Text>
+        <DeleteGame
+          remove={() => deleteCreaseGameAction(session.id)}
+          onDeleted={() => CreaseStore.remove(session.id)}
+          homeHref="/crease"
+        />
+      </VStack>
+
       <CreaseFooter>
         <HStack gap={2.5}>
           <Btn
             type="button"
-            onClick={() => store.rematch()}
+            disabled={leaving}
+            aria-busy={leaving}
+            onClick={() => go(() => `/crease/${store.rematch().id}`)}
+            display="flex"
+            alignItems="center"
+            justifyContent="center"
             w="110px"
             h="58px"
             flexShrink={0}
@@ -1321,16 +1335,14 @@ function Champion({
             fontSize="16px"
             cursor="pointer"
           >
-            Rematch
+            {leaving ? <BusyLabel>{null}</BusyLabel> : "Rematch"}
           </Btn>
-          <PrimaryButton onClick={share} disabled={sharing}>
+          <PrimaryButton onClick={share} busy={sharing && "Making image"}>
             <LuShare2 size={20} />
-            {sharing ? "Making image…" : "Share result"}
+            Share result
           </PrimaryButton>
         </HStack>
-        <Btn type="button" onClick={() => router.push("/crease/new")} w="full" h="44px" mt={1} color={C.textMuted} fontSize="14px" cursor="pointer">
-          New game with different players
-        </Btn>
+        <QuietLink href="/crease/new">New game with different players</QuietLink>
       </CreaseFooter>
 
       {/* Off-screen card for the PNG capture. */}
@@ -1352,10 +1364,56 @@ function Champion({
   );
 }
 
+const RECORD_LABEL: Record<BrokenRecord, string> = {
+  "longest-stay": "longest stay",
+  "biggest-total": "best game total",
+  "most-runs": "most runs",
+};
+
+const HOW_OUT_LABEL: Record<HowOut, string> = {
+  bowled: "Bowled",
+  caught: "Caught",
+  "run-out": "Run out",
+  lbw: "LBW",
+  "hit-wicket": "Hit wicket",
+  other: "Out",
+};
+
+/** Every innings, round by round, in the order they were batted. */
+function Scorecard({ session }: { session: CreaseSession }) {
+  return (
+    <VStack as="section" align="stretch" gap={4} mt={6}>
+      {Array.from({ length: session.rounds }, (_, r) => (
+        <VStack key={r} align="stretch" gap={0}>
+          <Text as="h2" fontFamily={HEADING_FONT} fontWeight="700" fontSize="16px" pb={1}>
+            {session.rounds > 1 ? `Round ${r + 1}` : "Scorecard"}
+          </Text>
+          {session.innings
+            .filter((i) => i.round === r + 1)
+            .map((i) => (
+              <HStack key={i.player} justify="space-between" gap={3} py={2.5} borderTopWidth="1px" borderColor={C.surface}>
+                <VStack align="start" gap={0} minW={0}>
+                  <Text fontSize="15px" truncate maxW="full">
+                    {i.player}
+                  </Text>
+                  <Text fontSize="13px" color={C.textMuted}>
+                    {i.carriedBat ? "Carried the bat" : i.howOut ? HOW_OUT_LABEL[i.howOut] : "Out"}, {runsOf(i)} off {i.shots.length}
+                  </Text>
+                </VStack>
+                <Text fontFamily={HEADING_FONT} fontWeight="700" fontSize="17px">
+                  {formatClock(inningsMs(session, i, 0))}
+                </Text>
+              </HStack>
+            ))}
+        </VStack>
+      ))}
+    </VStack>
+  );
+}
+
 // ── Missing ──────────────────────────────────────────────────────────────────
 
 function CreaseMissing() {
-  const router = useRouter();
   return (
     <CreaseScreen>
       <VStack gap={4} py={20} textAlign="center" flex="1" justify="center">
@@ -1364,13 +1422,11 @@ function CreaseMissing() {
         </Box>
         <BigTitle size="26px">Game not found</BigTitle>
         <Text fontSize="15px" color={C.textMuted} maxW="320px">
-          Games are saved on the phone that started them. It may have been run
-          on another device.
+          It may have been deleted, or it’s still being played on the phone that
+          started it.
         </Text>
         <Box w="full" maxW="320px">
-          <PrimaryButton onClick={() => router.push("/crease/new")}>
-            Start a new game
-          </PrimaryButton>
+          <PrimaryLink href="/crease/new" icon={<LuPlay size={20} />}>Start a new game</PrimaryLink>
         </Box>
       </VStack>
     </CreaseScreen>

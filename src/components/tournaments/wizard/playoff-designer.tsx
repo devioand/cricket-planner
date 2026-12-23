@@ -242,8 +242,8 @@ function TemplateCard({
       borderRadius="lg"
       cursor="pointer"
       colorPalette="brand"
-      borderColor={selected ? "colorPalette.500" : "border.default"}
-      bg={selected ? { base: "brand.50", _dark: "brand.950" } : "card.bg"}
+      borderColor={selected ? "colorPalette.solid" : "border.default"}
+      bg={selected ? "bg.selected" : "card.bg"}
       transition="all 0.15s"
       onClick={onClick}
       onKeyDown={(e) => {
@@ -252,7 +252,7 @@ function TemplateCard({
           onClick();
         }
       }}
-      _hover={selected ? {} : { borderColor: "colorPalette.300" }}
+      _hover={selected ? {} : { borderColor: "colorPalette.solid" }}
     >
       <Card.Body p={3.5}>
         <HStack justify="space-between" align="flex-start" gap={3}>
@@ -269,9 +269,9 @@ function TemplateCard({
             boxSize={5}
             borderRadius="full"
             borderWidth={2}
-            borderColor={selected ? "colorPalette.500" : "border.emphasized"}
-            bg={selected ? "colorPalette.500" : "transparent"}
-            color="white"
+            borderColor={selected ? "colorPalette.solid" : "border.emphasized"}
+            bg={selected ? "colorPalette.solid" : "transparent"}
+            color="colorPalette.contrast"
             display="flex"
             alignItems="center"
             justifyContent="center"
@@ -307,10 +307,10 @@ function QualifierChip({
       fontWeight="medium"
       cursor="pointer"
       transition="all 0.12s"
-      borderColor={active ? "colorPalette.500" : "border.default"}
-      bg={active ? "colorPalette.500" : "card.bg"}
-      color={active ? "white" : "fg.default"}
-      _hover={active ? {} : { borderColor: "colorPalette.300" }}
+      borderColor={active ? "colorPalette.solid" : "border.default"}
+      bg={active ? "colorPalette.solid" : "card.bg"}
+      color={active ? "colorPalette.contrast" : "fg.default"}
+      _hover={active ? {} : { borderColor: "colorPalette.solid" }}
     >
       {children}
     </Box>

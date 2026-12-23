@@ -71,17 +71,17 @@ export function TrophyDesigner({ config, onChange }: TrophyDesignerProps) {
                         borderWidth={selected ? 2 : 1}
                         colorPalette="brand"
                         borderColor={
-                          selected ? "colorPalette.500" : "border.default"
+                          selected ? "colorPalette.solid" : "border.default"
                         }
                         bg={
                           selected
-                            ? { base: "brand.50", _dark: "brand.950" }
+                            ? "bg.selected"
                             : "card.bg"
                         }
                         cursor="pointer"
                         transition="all 0.15s"
                         _hover={
-                          !selected ? { borderColor: "colorPalette.300" } : {}
+                          !selected ? { borderColor: "colorPalette.solid" } : {}
                         }
                       >
                         <VStack gap={1.5}>
@@ -128,11 +128,11 @@ export function TrophyDesigner({ config, onChange }: TrophyDesignerProps) {
                 borderRadius="lg"
                 borderWidth={selected ? 2 : 1}
                 colorPalette="brand"
-                borderColor={selected ? "colorPalette.500" : "border.default"}
+                borderColor={selected ? "colorPalette.solid" : "border.default"}
                 bg="card.bg"
                 cursor="pointer"
                 transition="all 0.15s"
-                _hover={!selected ? { borderColor: "colorPalette.300" } : {}}
+                _hover={!selected ? { borderColor: "colorPalette.solid" } : {}}
               >
                 <HStack gap={2}>
                   <Box

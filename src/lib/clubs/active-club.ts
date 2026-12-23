@@ -5,8 +5,8 @@
 import { cookies } from "next/headers";
 import { requireUser } from "@/lib/session";
 import {
+  listClubPlayers,
   listClubs,
-  resolveActiveClub,
   type ClubSummary,
   type ClubWithPlayers,
 } from "@/lib/repositories/club-repository";
@@ -19,12 +19,18 @@ export interface ActiveClubData {
   clubs: ClubSummary[];
 }
 
+/** The club picked on this device, if any. It may be deleted or not theirs. */
+export async function preferredClubId(): Promise<string | null> {
+  return (await cookies()).get(ACTIVE_CLUB_COOKIE)?.value ?? null;
+}
+
 export async function getActiveClub(): Promise<ActiveClubData> {
   const user = await requireUser();
-  const preferred = (await cookies()).get(ACTIVE_CLUB_COOKIE)?.value ?? null;
-  const [active, clubs] = await Promise.all([
-    resolveActiveClub(user.id, preferred),
-    listClubs(user.id),
-  ]);
-  return { userId: user.id, active, clubs };
+  const [preferred, clubs] = await Promise.all([preferredClubId(), listClubs(user.id)]);
+  const club = clubs.find((c) => c.id === preferred) ?? clubs[0];
+  return {
+    userId: user.id,
+    active: club ? { ...club, players: await listClubPlayers(user.id, club.id) } : null,
+    clubs,
+  };
 }

@@ -90,6 +90,11 @@ export interface Match {
   result?: CricketMatchResult;
   // Innings control
   secondInningsStarted?: boolean; // Track when user starts second innings
+  /**
+   * Every ball, with the score before it, so any of them can be undone. Kept on
+   * the phone only; the saved game holds the totals.
+   */
+  balls?: { second: boolean; label: string; before: { runs: number; wickets: number; overs: number } }[];
   // Playoff specific fields
   isPlayoff?: boolean;
   playoffType?: string; // free label (legacy preset values or custom names)
@@ -159,6 +164,9 @@ export interface TrophyConfig {
 export interface TournamentState {
   algorithm: TournamentType;
   teams: string[];
+  // The players in each team, keyed by team name. Absent on games created
+  // before it was saved: read it through `membersOf` (lib/teams).
+  members?: Record<string, string[]>;
   maxOvers: number;
   maxWickets: number;
   matches: Match[];

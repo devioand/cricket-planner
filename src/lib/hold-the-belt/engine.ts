@@ -145,12 +145,13 @@ export function applyResult(
   s: BeltSession,
   winner: string,
   note?: string,
+  at?: number,
 ): BeltSession {
   const view = deriveView(s);
   if (view.champion) return s;
   const loser = loserOf(view, winner);
   if (!loser) return s;
-  return { ...s, results: [...s.results, { winner, loser, note }] };
+  return { ...s, results: [...s.results, { winner, loser, note, at }] };
 }
 
 /** Undo the most recent result. */

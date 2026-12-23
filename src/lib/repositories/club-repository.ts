@@ -1,7 +1,7 @@
 // Clubs + saved players, persisted per user account in Neon. Every function is
 // scoped to a userId so a user can only ever touch their own clubs/players.
 
-import { pool, withTransaction } from "@/lib/db";
+import { pool } from "@/lib/db";
 
 export interface ClubPlayer {
   /** Membership id (a club_players row) — used to remove them from THIS club. */
@@ -58,40 +58,24 @@ export async function listClubs(userId: string): Promise<ClubSummary[]> {
   }));
 }
 
-/** A single club the user owns, with its players (recent players first). */
-export async function getClubWithPlayers(
-  userId: string,
-  clubId: string,
-): Promise<ClubWithPlayers | null> {
+/** Everyone in a club the user owns, recent players first. */
+export async function listClubPlayers(userId: string, clubId: string): Promise<ClubPlayer[]> {
   const { rows } = await pool.query(
-    `select id, name, created_at, updated_at from public.clubs
-      where id = $1 and user_id = $2`,
-    [clubId, userId],
-  );
-  if (rows.length === 0) return null;
-  const c = rows[0];
-  const { rows: pRows } = await pool.query(
     `select cp.id, cp.person_id, pe.name, cp.last_played_at, cp.created_at
        from public.club_players cp
+       join public.clubs c on c.id = cp.club_id
        join public.people pe on pe.id = cp.person_id
-      where cp.club_id = $1
+      where cp.club_id = $1 and c.user_id = $2
       order by cp.last_played_at desc nulls last, lower(pe.name) asc`,
-    [clubId],
+    [clubId, userId],
   );
-  return {
-    id: String(c.id),
-    name: String(c.name),
-    playerCount: pRows.length,
-    createdAt: iso(c.created_at) as string,
-    updatedAt: iso(c.updated_at) as string,
-    players: pRows.map((p) => ({
-      id: String(p.id),
-      personId: String(p.person_id),
-      name: String(p.name),
-      lastPlayedAt: iso(p.last_played_at),
-      createdAt: iso(p.created_at) as string,
-    })),
-  };
+  return rows.map((p) => ({
+    id: String(p.id),
+    personId: String(p.person_id),
+    name: String(p.name),
+    lastPlayedAt: iso(p.last_played_at),
+    createdAt: iso(p.created_at) as string,
+  }));
 }
 
 /**
@@ -122,23 +106,6 @@ export async function listRoster(userId: string): Promise<RosterPerson[]> {
     clubs: (r.clubs as string[]) ?? [],
     lastPlayedAt: iso(r.last_played_at),
   }));
-}
-
-/**
- * The club to treat as "active": the preferred one if the user owns it, else
- * the most recently updated, else null (user has no clubs yet).
- */
-export async function resolveActiveClub(
-  userId: string,
-  preferredId?: string | null,
-): Promise<ClubWithPlayers | null> {
-  if (preferredId) {
-    const club = await getClubWithPlayers(userId, preferredId);
-    if (club) return club;
-  }
-  const clubs = await listClubs(userId);
-  if (clubs.length === 0) return null;
-  return getClubWithPlayers(userId, clubs[0].id);
 }
 
 export async function createClub(userId: string, name: string): Promise<string> {
@@ -181,35 +148,28 @@ export async function addPlayer(
   clubId: string,
   name: string,
 ): Promise<AddResult> {
-  const trimmed = name.trim();
-  const owns = await pool.query(
-    `select 1 from public.clubs where id = $1 and user_id = $2`,
-    [clubId, userId],
-  );
-  if (owns.rowCount === 0) return { ok: false, error: "not_found" };
-
-  return withTransaction(async (client) => {
-    // Find-or-create the person (one identity per name per account).
-    await client.query(
-      `insert into public.people (user_id, name) values ($1, $2)
-         on conflict (user_id, lower(name)) do nothing`,
-      [userId, trimmed],
-    );
-    const { rows: pRows } = await client.query(
-      `select id from public.people where user_id = $1 and lower(name) = lower($2)`,
-      [userId, trimmed],
-    );
-    const personId = String(pRows[0].id);
-    // Link them to the club. Already a member → duplicate.
-    const { rows: mRows } = await client.query(
-      `insert into public.club_players (club_id, person_id) values ($1, $2)
+  // Naming the row on conflict changes nothing, but makes it come back.
+  const { rows } = await pool.query(
+    `with club as (
+       select id from public.clubs where id = $1 and user_id = $2
+     ),
+     person as (
+       insert into public.people (user_id, name) select $2, $3 from club
+         on conflict (user_id, lower(name)) do update set name = people.name
+       returning id
+     ),
+     member as (
+       insert into public.club_players (club_id, person_id)
+       select club.id, person.id from club, person
          on conflict (club_id, person_id) do nothing
-         returning id`,
-      [clubId, personId],
-    );
-    if (mRows.length === 0) return { ok: false, error: "duplicate" as const };
-    return { ok: true as const, id: String(mRows[0].id) };
-  });
+       returning id
+     )
+     select club.id as club, (select id from member) as member from club`,
+    [clubId, userId, name.trim()],
+  );
+  if (rows.length === 0) return { ok: false, error: "not_found" };
+  if (!rows[0].member) return { ok: false, error: "duplicate" };
+  return { ok: true, id: String(rows[0].member) };
 }
 
 /**
@@ -244,22 +204,5 @@ export async function removePlayer(userId: string, membershipId: string): Promis
        using public.clubs c
       where cp.id = $1 and cp.club_id = c.id and c.user_id = $2`,
     [membershipId, userId],
-  );
-}
-
-/** Stamp last_played_at on the club's memberships whose people turned out. */
-export async function markPlayed(
-  userId: string,
-  clubId: string,
-  names: string[],
-): Promise<void> {
-  if (names.length === 0) return;
-  await pool.query(
-    `update public.club_players cp set last_played_at = now()
-       from public.clubs c, public.people pe
-      where cp.club_id = c.id and c.user_id = $1 and c.id = $2
-        and cp.person_id = pe.id
-        and lower(pe.name) = any($3::text[])`,
-    [userId, clubId, names.map((n) => n.trim().toLowerCase())],
   );
 }

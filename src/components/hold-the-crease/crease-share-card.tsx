@@ -4,6 +4,8 @@
 // styling (never theme tokens) so it looks identical for everyone — same rule
 // as the fixture and stats cards in components/tournaments/share.
 
+import { BrandMark } from "@/components/brand/brand-mark";
+import { BRAND } from "@/lib/brand";
 import { forwardRef } from "react";
 import { CARD_WIDTH } from "@/components/tournaments/share/card-style";
 import { formatClock } from "@/lib/hold-the-crease/engine";
@@ -102,8 +104,9 @@ export const CreaseShareCard = forwardRef<
         <span>
           {rounds} round{rounds === 1 ? "" : "s"} · {standings.length} players
         </span>
-        <span style={{ fontFamily: "var(--font-archivo), sans-serif", fontWeight: 700, color: "#F5E4B8" }}>
-          CricMatrix
+        <span style={{ display: "flex", alignItems: "center", gap: 14, fontFamily: "var(--font-archivo), sans-serif", fontWeight: 700, color: "#F5E4B8" }}>
+          <BrandMark size={52} fixedTile="#2B0B13" />
+          {BRAND.name}
         </span>
       </div>
     </div>

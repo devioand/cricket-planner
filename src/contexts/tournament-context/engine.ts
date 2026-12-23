@@ -12,6 +12,7 @@ import type {
   CricketMatchResult,
   PlayoffConfig,
   PlayoffFormat,
+  PlayoffSlot,
   SeriesBestOf,
   TossDecision,
   TournamentType,
@@ -36,6 +37,7 @@ import {
   resolveSeedSlots,
 } from "./algorithms/playoff-engine";
 import {
+  addDecider,
   generateSeriesMatches,
   getSeriesWinner,
   validateSeriesTeams,
@@ -44,6 +46,8 @@ import {
   generateTriSeriesMatches,
   validateTriSeriesTeams,
 } from "./algorithms/tri-series";
+
+import { addBall, ballLabel, team1BatsFirst, viewMatch, type Ball } from "@/lib/cup/match-day";
 
 export const initialState: TournamentState = {
   algorithm: "round-robin",
@@ -171,7 +175,10 @@ export function setSchedule(
 
 // ── Match generation ─────────────────────────────────────────────────────────
 
-export function generateMatches(state: TournamentState): {
+export function generateMatches(
+  state: TournamentState,
+  options: { legs?: 1 | 2 } = {},
+): {
   state: TournamentState;
   success: boolean;
   errors?: string[];
@@ -212,6 +219,7 @@ export function generateMatches(state: TournamentState): {
           teams: state.teams,
           maxOvers: state.maxOvers,
           maxWickets: state.maxWickets,
+          legs: options.legs,
         });
 
         // Resolve the chosen format into a concrete playoff config, then create
@@ -321,6 +329,81 @@ export function setMatchToss(
   };
 }
 
+/** Back to the toss, while nobody has batted yet. */
+export function clearToss(state: TournamentState, matchId: string): TournamentState {
+  const match = state.matches.find((m) => m.id === matchId);
+  if (!match?.toss || match.result) return state;
+  return {
+    ...state,
+    matches: state.matches.map((m) =>
+      m.id === matchId ? { ...m, toss: undefined } : m,
+    ),
+  };
+}
+
+/** Mark the first innings as over (or, to undo that, as still going). */
+export function setSecondInnings(
+  state: TournamentState,
+  matchId: string,
+  started: boolean,
+): TournamentState {
+  return {
+    ...state,
+    matches: state.matches.map((m) =>
+      m.id === matchId ? { ...m, secondInningsStarted: started } : m,
+    ),
+  };
+}
+
+/** Score one ball for the side batting. Does nothing once the innings is over. */
+export function scoreBall(state: TournamentState, matchId: string, ball: Ball): TournamentState {
+  const match = state.matches.find((m) => m.id === matchId);
+  if (!match || match.status !== "in-progress" || !match.toss) return state;
+  const view = viewMatch(match);
+  if (view.over) return state;
+  const next = updateSingleInnings(
+    state, matchId, view.battingIsTeam1, addBall(view.score, ball),
+  );
+  const balls = [...(match.balls ?? []), { second: view.phase === "second", label: ballLabel(ball), before: view.score }];
+  return {
+    ...next,
+    matches: next.matches.map((m) => (m.id === matchId ? { ...m, balls } : m)),
+  };
+}
+
+/** Take back the last ball (or the last total typed in) of this innings. */
+export function undoBall(state: TournamentState, matchId: string): TournamentState {
+  const match = state.matches.find((m) => m.id === matchId);
+  const last = match?.balls?.[match.balls.length - 1];
+  if (!match || match.status !== "in-progress" || !last) return state;
+  if (last.second !== !!match.secondInningsStarted) return state;
+  const next = updateSingleInnings(
+    state, matchId, viewMatch(match).battingIsTeam1, last.before,
+  );
+  const balls = match.balls?.slice(0, -1);
+  return {
+    ...next,
+    matches: next.matches.map((m) => (m.id === matchId ? { ...m, balls } : m)),
+  };
+}
+
+/** Type in a whole innings at once. Undo brings back the score before it. */
+export function enterTotal(
+  state: TournamentState,
+  matchId: string,
+  score: { runs: number; wickets: number; overs: number },
+): TournamentState {
+  const match = state.matches.find((m) => m.id === matchId);
+  if (!match || match.status !== "in-progress" || !match.toss) return state;
+  const view = viewMatch(match);
+  const next = updateSingleInnings(state, matchId, view.battingIsTeam1, score);
+  const balls = [...(match.balls ?? []), { second: view.phase === "second", label: "Total", before: view.score }];
+  return {
+    ...next,
+    matches: next.matches.map((m) => (m.id === matchId ? { ...m, balls } : m)),
+  };
+}
+
 export function updateSingleInnings(
   state: TournamentState,
   matchId: string,
@@ -340,7 +423,7 @@ export function updateSingleInnings(
     wickets: score.wickets,
     overs: score.overs,
     ballsFaced,
-    isAllOut: score.wickets >= 10,
+    isAllOut: score.wickets >= (match.maxWickets || 10),
     runRate: calculateRunRate(score.runs, ballsFaced / 6),
   };
 
@@ -355,9 +438,12 @@ export function updateSingleInnings(
       margin: 0,
       matchType: "completed" as const,
     };
+    // A total set by hand replaces that innings' balls: they no longer add up to it.
+    const second = isTeam1 !== team1BatsFirst(m);
+    const balls = m.balls?.filter((b) => b.second !== second);
     return isTeam1
-      ? { ...m, result: { ...existingResult, team1Innings: innings } }
-      : { ...m, result: { ...existingResult, team2Innings: innings } };
+      ? { ...m, balls, result: { ...existingResult, team1Innings: innings } }
+      : { ...m, balls, result: { ...existingResult, team2Innings: innings } };
   });
 
   return { ...state, matches };
@@ -370,9 +456,15 @@ export interface CompleteMatchResult {
   winner: string | null;
 }
 
+/**
+ * `tieBreakWinner` settles level scores (a super over, a coin, whatever was
+ * agreed): that side wins with a margin of 0. A knockout match can't end level,
+ * so without one a tied playoff is left as it is.
+ */
 export function completeMatch(
   state: TournamentState,
   matchId: string,
+  tieBreakWinner?: string,
 ): CompleteMatchResult {
   const noop: CompleteMatchResult = {
     state,
@@ -411,9 +503,17 @@ export function completeMatch(
   let isDraw = false;
 
   if (firstInnings.runs === secondInnings.runs) {
-    isDraw = true;
-    winner = "";
-    loser = "";
+    const settled =
+      tieBreakWinner === match.team1 || tieBreakWinner === match.team2;
+    if (match.isPlayoff && !settled) return noop;
+    if (settled) {
+      winner = tieBreakWinner;
+      loser = winner === match.team1 ? match.team2 : match.team1;
+    } else {
+      isDraw = true;
+      winner = "";
+      loser = "";
+    }
     marginType = "runs";
     margin = 0;
   } else if (firstInnings.runs > secondInnings.runs) {
@@ -477,7 +577,7 @@ export function completeMatch(
     }
   }
 
-  const newState: TournamentState = cancelRemainingSeriesMatches({
+  const newState: TournamentState = settleSeries({
     ...state,
     matches: matchesToSet,
     teamStats: finalUpdatedTeamStats,
@@ -492,6 +592,19 @@ export function completeMatch(
     complete: finalWinner !== null,
     winner: finalWinner,
   };
+}
+
+/** Keep a series' list of games honest after a result. */
+function settleSeries(state: TournamentState): TournamentState {
+  if (state.algorithm !== "series" || state.teams.length !== 2) return state;
+  const matches = addDecider(
+    state.matches,
+    state.teams as [string, string],
+    state.seriesBestOf,
+  );
+  return cancelRemainingSeriesMatches(
+    matches === state.matches ? state : { ...state, matches },
+  );
 }
 
 /**
@@ -577,7 +690,7 @@ export function completeMatchAsNoResult(
     matchesToSet = resolveSeedSlots(updatedMatches, config, standings).matches;
   }
 
-  const newState: TournamentState = cancelRemainingSeriesMatches({
+  const newState: TournamentState = settleSeries({
     ...state,
     matches: matchesToSet,
     teamStats: updatedTeamStats,
@@ -590,6 +703,83 @@ export function completeMatchAsNoResult(
     complete: finalWinner !== null,
     winner: finalWinner,
   };
+}
+
+/**
+ * Why a finished match can't be reopened, or null when it can. Its result may
+ * already have decided who is in a playoff that has since been started.
+ */
+export function reopenBlocked(state: TournamentState, matchId: string): string | null {
+  const match = state.matches.find((m) => m.id === matchId);
+  if (match?.status !== "completed") return "This match isn’t finished";
+  const begun = dependentsOf(state, match).find((m) => m.status !== "scheduled");
+  return begun ? `${begun.label ?? "The next match"} has already started` : null;
+}
+
+/** Playoff matches whose sides were decided by this match. */
+function dependentsOf(state: TournamentState, match: Match): Match[] {
+  if (!match.isPlayoff) return state.matches.filter((m) => m.isPlayoff);
+  const specs = state.playoffConfig?.matches ?? [];
+  const ids = new Set(
+    specs
+      .filter((s) =>
+        [s.slot1, s.slot2].some((x) => x.kind !== "seed" && x.matchId === match.id),
+      )
+      .map((s) => s.id),
+  );
+  return state.matches.filter((m) => ids.has(m.id));
+}
+
+/**
+ * Open a finished match again to correct its score. Everything its result had
+ * decided is undone: the table, playoff places, and games a won series skipped.
+ */
+export function reopenMatch(state: TournamentState, matchId: string): TournamentState {
+  if (reopenBlocked(state, matchId)) return state;
+  const match = state.matches.find((m) => m.id === matchId) as Match;
+  const dependents = new Set(dependentsOf(state, match).map((m) => m.id));
+  const specs = new Map(state.playoffConfig?.matches.map((s) => [s.id, s]));
+
+  const matches = state.matches
+    // A decider only exists because the series was level. It is added back if needed.
+    .filter(
+      (m, i) =>
+        state.algorithm !== "series" ||
+        i < state.seriesBestOf ||
+        m.id === matchId ||
+        m.status === "completed",
+    )
+    .map((m): Match => {
+      if (m.id === matchId) {
+        const { team1Innings = null, team2Innings = null } = m.result ?? {};
+        const played = team1Innings || team2Innings;
+        return {
+          ...m,
+          status: "in-progress",
+          result: played
+            ? { winner: "", loser: "", team1Innings, team2Innings, marginType: "runs", margin: 0, matchType: "completed" }
+            : undefined,
+        };
+      }
+      if (m.status === "cancelled") return { ...m, status: "scheduled" };
+      if (!dependents.has(m.id)) return m;
+      const spec = specs.get(m.id);
+      const undone = (slot?: PlayoffSlot) =>
+        !!slot && (match.isPlayoff ? slot.kind !== "seed" && slot.matchId === matchId : true);
+      return {
+        ...m,
+        team1: undone(spec?.slot1) ? "TBD" : m.team1,
+        team2: undone(spec?.slot2) ? "TBD" : m.team2,
+      };
+    });
+
+  const teamStats = Object.fromEntries(state.teams.map((t) => [t, initializeTeamStats(t)]));
+  for (const m of matches) {
+    if (m.status !== "completed" || !m.result) continue;
+    for (const t of [m.team1, m.team2])
+      if (teamStats[t]) teamStats[t] = updateTeamStatsAfterMatch(teamStats[t], m, m.result);
+  }
+  return { ...state, matches, teamStats };
 }
 
 /**

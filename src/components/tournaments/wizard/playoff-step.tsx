@@ -47,8 +47,8 @@ interface OptionInfo {
 const OPTIONS: Record<PlayoffChoice, OptionInfo> = {
   none: {
     name: "Table winner",
-    desc: "Whoever tops the league is champion — no knockout.",
-    detail: "No extra matches — the standings decide it.",
+    desc: "Whoever tops the league is champion. No knockout.",
+    detail: "No extra matches. The table decides it.",
     icon: LuListOrdered,
   },
   final: {
@@ -65,13 +65,13 @@ const OPTIONS: Record<PlayoffChoice, OptionInfo> = {
   },
   "world-cup": {
     name: "Semis + Final",
-    desc: "Top 4: 1v4 and 2v3 — the winners play the final.",
+    desc: "Top 4: 1v4 and 2v3, then the winners play the final.",
     detail: "3 matches: two semi-finals, then the Final.",
     icon: LuNetwork,
   },
   league: {
     name: "Double chance",
-    desc: "IPL-style — the top two get a second shot at the final.",
+    desc: "The top two get a second shot at the final.",
     detail: "4 matches: Qualifier 1, Eliminator, Qualifier 2, Final.",
     icon: LuGitBranch,
   },
@@ -193,11 +193,11 @@ function OptionCard({
       borderRadius="xl"
       borderWidth={selected ? 2 : 1}
       colorPalette="brand"
-      borderColor={selected ? "colorPalette.500" : "border.default"}
-      bg={selected ? { base: "brand.50", _dark: "brand.950" } : "card.bg"}
+      borderColor={selected ? "colorPalette.solid" : "border.default"}
+      bg={selected ? "bg.selected" : "card.bg"}
       cursor="pointer"
       transition="all 0.15s"
-      _hover={selected ? {} : { borderColor: "colorPalette.300" }}
+      _hover={selected ? {} : { borderColor: "colorPalette.solid" }}
     >
       <HStack gap={3} align="center">
         <Box
@@ -207,8 +207,8 @@ function OptionCard({
           display="flex"
           alignItems="center"
           justifyContent="center"
-          bg={selected ? "colorPalette.500" : "bg.emphasized"}
-          color={selected ? "white" : "colorPalette.fg"}
+          bg={selected ? "colorPalette.solid" : "bg.emphasized"}
+          color={selected ? "colorPalette.contrast" : "colorPalette.fg"}
           transition="all 0.15s"
         >
           <Icon size={20} />
@@ -221,7 +221,7 @@ function OptionCard({
             {info.desc}
           </Text>
         </Box>
-        <Box flexShrink={0} color={selected ? "colorPalette.500" : "fg.muted"} display="flex">
+        <Box flexShrink={0} color={selected ? "colorPalette.solid" : "fg.muted"} display="flex">
           {selected ? (
             <LuCheck size={18} />
           ) : isCustom ? (
