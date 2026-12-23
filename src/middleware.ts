@@ -13,7 +13,7 @@ import { getSessionCookie } from "better-auth/cookies";
  * Server Actions via `auth.api.getSession`, and the auth pages redirect
  * genuinely-signed-in users client-side.
  */
-const PUBLIC_PATHS = ["/login", "/signup"];
+const PUBLIC_PATHS = ["/login"];
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;

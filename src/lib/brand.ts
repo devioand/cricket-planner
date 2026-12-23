@@ -7,7 +7,9 @@ export const BRAND = {
   name: "CricMatrix",
   /** The wordmark's two tones; joined, they must spell `name`. */
   wordmark: ["Cric", "Matrix"],
-  url: "https://cricmatrix.com",
+  url: "https://www.cricmatrix.com",
+  /** Who emails come from. Its domain must be verified in Resend. */
+  sender: "login@cricmatrix.com",
   description:
     "Get your people together, play, and keep score. Tournaments, quick games and all-time records.",
 } as const;

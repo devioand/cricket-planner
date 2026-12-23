@@ -11,11 +11,12 @@ export async function getSession() {
 }
 
 /**
- * Require an authenticated user. Redirects to /login when there is no session.
+ * Require an authenticated user. Redirects to /login when there is no session,
+ * or when a new account still has no name (login asks for it).
  * Returns the authenticated user.
  */
 export async function requireUser() {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session?.user.name) redirect("/login");
   return session.user;
 }

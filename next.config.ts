@@ -12,6 +12,7 @@ const nextConfig: NextConfig = {
       to("/trophies", "/people"),
       to("/awards", "/people"),
       to("/leaderboard", "/people"),
+      to("/signup", "/login"),
     ];
   },
   experimental: {
