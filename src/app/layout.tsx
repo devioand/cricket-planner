@@ -7,6 +7,7 @@ import { BottomNav } from "@/components/layout/bottom-nav";
 import { Toaster } from "@/components/ui/toaster";
 import { ServiceWorker } from "@/components/brand/service-worker";
 import { BRAND } from "@/lib/brand";
+import { SPLASHES } from "@/lib/splash";
 
 const rubik = Rubik({
   variable: "--font-rubik",
@@ -25,7 +26,9 @@ export const metadata: Metadata = {
   applicationName: BRAND.name,
   title: BRAND.name,
   description: BRAND.description,
-  appleWebApp: { capable: true, title: BRAND.name, statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: BRAND.name, statusBarStyle: "default", startupImage: SPLASHES.map(({ url, media }) => ({ url, media })) },
+  // Next.js writes only the newer mobile-web-app-capable, and an iPhone shows its start pictures only with this one.
+  other: { "apple-mobile-web-app-capable": "yes" },
   // Scores and overs like 12.4 aren't phone numbers.
   formatDetection: { telephone: false },
 };
