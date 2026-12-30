@@ -1,7 +1,7 @@
 "use client";
 
 import { Box, chakra, HStack, Text, VStack } from "@chakra-ui/react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LuCrown, LuPlay, LuShare2, LuSwords, LuUndo2 } from "react-icons/lu";
 import {
   deleteBeltGameAction,
@@ -45,6 +45,8 @@ import {
   deriveReigns,
   finishedAt,
 } from "@/lib/hold-the-belt/records";
+import { renameBelt } from "@/lib/names";
+import { useNames } from "@/components/people/faces";
 import type { BeltSession, BeltStanding } from "@/lib/hold-the-belt/types";
 import { BeltArt } from "./belt-art";
 import { BeltShareCard } from "./belt-share-card";
@@ -91,6 +93,10 @@ function BeltPlayInner({ store }: { store: BeltStore }) {
     store.getSnapshot,
     store.getSnapshot,
   );
+  // This phone's copy has the names as they were typed. While a game is on they
+  // stay put; once it's over, show what people call themselves now.
+  const names = useNames();
+  const result = useMemo(() => renameBelt(session, names), [session, names]);
   const [playingOn, setPlayingOn] = useState(false);
   const champion = championOf(session);
   const settled = deriveView(session).champion !== null;
@@ -100,8 +106,8 @@ function BeltPlayInner({ store }: { store: BeltStore }) {
       <Champion
         // A changed log is a different result: save and celebrate it afresh.
         key={session.results.length}
-        champion={champion}
-        session={session}
+        champion={championOf(result) as string}
+        session={result}
         store={store}
         onPlayOn={settled ? undefined : () => setPlayingOn(true)}
       />

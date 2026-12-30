@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -37,7 +38,9 @@ import {
   saveCreaseGameAction,
 } from "@/app/crease/actions";
 import { CreaseStore } from "@/lib/hold-the-crease/crease-store";
-import { type BrokenRecord, finishedAt } from "@/lib/hold-the-crease/records";
+import { type BrokenRecord, finishedAt, isFinished } from "@/lib/hold-the-crease/records";
+import { renameCrease } from "@/lib/names";
+import { useNames } from "@/components/people/faces";
 import {
   capReached,
   deriveAwards,
@@ -162,10 +165,17 @@ function useMuted(): [boolean, () => void] {
 // ── Router between screens ───────────────────────────────────────────────────
 
 function CreasePlayInner({ store }: { store: CreaseStore }) {
-  const session = useSyncExternalStore(
+  const played = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
     store.getSnapshot,
+  );
+  // This phone's copy has the names as they were typed. While a game is on they
+  // stay put; once it's over, show what people call themselves now.
+  const names = useNames();
+  const session = useMemo(
+    () => (isFinished(played) ? renameCrease(played, names) : played),
+    [played, names],
   );
   const last = session.innings[session.innings.length - 1];
   const live = !!last && last.endedAt === null;

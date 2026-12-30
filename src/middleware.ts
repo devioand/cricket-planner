@@ -13,7 +13,8 @@ import { getSessionCookie } from "better-auth/cookies";
  * Server Actions via `auth.api.getSession`, and the auth pages redirect
  * genuinely-signed-in users client-side.
  */
-const PUBLIC_PATHS = ["/login"];
+// An invite link shows whose games it is for before asking anyone to log in.
+const PUBLIC_PATHS = ["/login", "/join"];
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;

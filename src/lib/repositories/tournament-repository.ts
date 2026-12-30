@@ -2,7 +2,9 @@ import { cache } from "react";
 import { pool } from "@/lib/db";
 import type { PlayedGame, PlayedMatch } from "@/lib/cup/records";
 import { matchGameOf } from "@/lib/games";
+import { renameSides, renameState, shownTeam } from "@/lib/names";
 import { membersOf } from "@/lib/teams";
+import { getNames } from "./names";
 import type { FormData } from "@/lib/predictions";
 import type {
   TournamentState,
@@ -194,49 +196,62 @@ function rowToMatch(r: Row, innings: Row[]): Match {
 
 // ── Reads ────────────────────────────────────────────────────────────────────
 
-/** Every cup and series, latest first. Cached so one page asks only once. */
-export const listTournaments = cache(async (userId: string): Promise<TournamentSummary[]> => {
-  const { rows } = await pool.query(
-    `select t.id, t.name, t.algorithm, t.status, t.playoff_format,
-            t.winner, t.trophy, t.max_overs, t.max_wickets,
-            t.scheduled_start, t.created_at, t.updated_at,
-            t.series_best_of,
-            (select coalesce(json_agg(json_build_object('name', te.name, 'members', te.members)
-                                      order by te.position), '[]')
-               from public.teams te where te.tournament_id = t.id) as teams
-       from public.tournaments t
-      where t.user_id = $1
-      order by t.updated_at desc`,
-    [userId],
-  );
+/** Summaries, each with how its stored team names are shown now. */
+const loadTournaments = cache(async (userId: string) => {
+  const [{ rows }, names] = await Promise.all([
+    pool.query(
+      `select t.id, t.name, t.algorithm, t.status, t.playoff_format,
+              t.winner, t.trophy, t.max_overs, t.max_wickets,
+              t.scheduled_start, t.created_at, t.updated_at,
+              t.series_best_of,
+              (select coalesce(json_agg(json_build_object('name', te.name, 'members', te.members)
+                                        order by te.position), '[]')
+                 from public.teams te where te.tournament_id = t.id) as teams
+         from public.tournaments t
+        where t.user_id = $1
+        order by t.updated_at desc`,
+      [userId],
+    ),
+    getNames(userId),
+  ]);
 
-  return rows.map((r) => ({
-    id: String(r.id),
-    name: String(r.name),
-    algorithm: r.algorithm as TournamentType,
-    status: r.status as TournamentStatus,
-    playoffFormat: r.playoff_format as PlayoffFormat,
-    winner: (r.winner as string) ?? null,
-    trophy: (r.trophy as TrophyConfig) ?? null,
-    teams: (r.teams as { name: string; members: string[] | null }[]).map(
-      ({ name, members }) => ({
+  return rows.map((r) => {
+    const { sides, team } = renameSides(
+      (r.teams as { name: string; members: string[] | null }[]).map(({ name, members }) => ({
         name,
         members: membersOf(name, members ? { [name]: members } : undefined),
-      }),
-    ),
-    seriesBestOf: (numOrUndef(r.series_best_of) as SeriesBestOf) ?? 3,
-    maxOvers: num(r.max_overs),
-    maxWickets: num(r.max_wickets),
-    scheduledStart: isoOrUndef(r.scheduled_start) ?? null,
-    createdAt: new Date(r.created_at as string).toISOString(),
-    updatedAt: new Date(r.updated_at as string).toISOString(),
-  }));
+      })),
+      names,
+    );
+    const summary: TournamentSummary = {
+      id: String(r.id),
+      name: String(r.name),
+      algorithm: r.algorithm as TournamentType,
+      status: r.status as TournamentStatus,
+      playoffFormat: r.playoff_format as PlayoffFormat,
+      winner: r.winner ? team(String(r.winner)) : null,
+      trophy: (r.trophy as TrophyConfig) ?? null,
+      teams: sides,
+      seriesBestOf: (numOrUndef(r.series_best_of) as SeriesBestOf) ?? 3,
+      maxOvers: num(r.max_overs),
+      maxWickets: num(r.max_wickets),
+      scheduledStart: isoOrUndef(r.scheduled_start) ?? null,
+      createdAt: new Date(r.created_at as string).toISOString(),
+      updatedAt: new Date(r.updated_at as string).toISOString(),
+    };
+    return { summary, team };
+  });
 });
+
+/** Every cup and series, latest first. Loaded once per page. */
+export async function listTournaments(userId: string): Promise<TournamentSummary[]> {
+  return (await loadTournaments(userId)).map((t) => t.summary);
+}
 
 /** Every finished cup and series with its results, for records. Latest first. */
 export async function listPlayedGames(userId: string): Promise<PlayedGame[]> {
   const [games, { rows }] = await Promise.all([
-    listTournaments(userId),
+    loadTournaments(userId),
     pool.query(
       `select m.tournament_id, m.team1, m.team2, m.result_winner,
               m.result_is_no_result, m.result_margin_type, m.result_margin,
@@ -252,13 +267,16 @@ export async function listPlayedGames(userId: string): Promise<PlayedGame[]> {
     ),
   ]);
   const byGame = new Map<string, PlayedMatch[]>();
+  const teamIn = new Map(games.map((g) => [g.summary.id, g.team]));
   for (const r of rows) {
+    const team = teamIn.get(String(r.tournament_id));
+    if (!team) continue; // finished between the two queries
     const played = !r.result_is_no_result;
     const list = byGame.get(String(r.tournament_id)) ?? [];
     list.push({
-      team1: String(r.team1),
-      team2: String(r.team2),
-      winner: r.result_winner || null,
+      team1: team(String(r.team1)),
+      team2: team(String(r.team2)),
+      winner: r.result_winner ? team(String(r.result_winner)) : null,
       played,
       runs1: played ? (numOrUndef(r.runs1) ?? null) : null,
       runs2: played ? (numOrUndef(r.runs2) ?? null) : null,
@@ -268,6 +286,7 @@ export async function listPlayedGames(userId: string): Promise<PlayedGame[]> {
     byGame.set(String(r.tournament_id), list);
   }
   return games
+    .map((g) => g.summary)
     .filter((g) => g.status === "completed" && g.winner)
     .map((g) => ({
       id: g.id,
@@ -287,45 +306,59 @@ export async function listPlayedGames(userId: string): Promise<PlayedGame[]> {
  * means "no history" — the model then declines to predict.
  */
 export async function getGameForm(userId: string, gameId: string): Promise<FormData> {
-  const sides = `select lower(name) from public.teams where tournament_id = $2`;
-  const [formRes, h2hRes] = await Promise.all([
+  const [names, sidesRes, formRes, h2hRes] = await Promise.all([
+    getNames(userId),
+    pool.query(
+      `select te.name from public.teams te
+         join public.tournaments t on t.id = te.tournament_id
+        where te.tournament_id = $2 and t.user_id = $1`,
+      [userId, gameId],
+    ),
     pool.query(
       `select lower(ts.team_name) as name,
               sum(ts.matches_played)::int as played,
               sum(ts.wins)::int as wins,
-              coalesce(avg(ts.net_run_rate), 0)::float as nrr
+              coalesce(sum(ts.net_run_rate), 0)::float as nrr,
+              count(*)::int as games
          from public.team_stats ts
          join public.tournaments t on t.id = ts.tournament_id
         where t.user_id = $1 and t.status = 'completed'
-          and lower(ts.team_name) in (${sides})
         group by lower(ts.team_name)`,
-      [userId, gameId],
+      [userId],
     ),
     pool.query(
-      `select lower(m.result_winner) as winner, lower(m.result_loser) as loser
+      `select lower(m.result_winner) as winner, lower(m.result_loser) as loser, count(*)::int as times
          from public.matches m
          join public.tournaments t on t.id = m.tournament_id
         where t.user_id = $1 and t.status = 'completed'
-          and lower(m.result_winner) in (${sides})
-          and lower(m.result_loser) in (${sides})`,
-      [userId, gameId],
+          and m.result_winner <> '' and m.result_loser <> ''
+        group by 1, 2`,
+      [userId],
     ),
   ]);
+  // One player can be behind several typed names, so add those up.
+  const key = (team: unknown) => shownTeam(names, String(team)).toLowerCase();
+  const sides = new Set(sidesRes.rows.map((r) => key(r.name)));
 
-  const form: FormData["form"] = {};
+  const totals = new Map<string, { played: number; wins: number; nrr: number; games: number }>();
   for (const r of formRes.rows) {
-    form[String(r.name)] = {
-      played: Number(r.played),
-      wins: Number(r.wins),
-      nrr: Number(r.nrr) || 0,
-    };
+    const side = key(r.name);
+    if (!sides.has(side)) continue;
+    const t = totals.get(side) ?? { played: 0, wins: 0, nrr: 0, games: 0 };
+    t.played += Number(r.played);
+    t.wins += Number(r.wins);
+    t.nrr += Number(r.nrr) || 0;
+    t.games += Number(r.games);
+    totals.set(side, t);
   }
+  const form: FormData["form"] = {};
+  for (const [side, { played, wins, nrr, games }] of totals) form[side] = { played, wins, nrr: nrr / games };
 
   const h2h: FormData["h2h"] = {};
   for (const r of h2hRes.rows) {
-    const w = String(r.winner);
-    const l = String(r.loser);
-    (h2h[w] ??= {})[l] = (h2h[w][l] ?? 0) + 1;
+    const w = key(r.winner);
+    const l = key(r.loser);
+    if (sides.has(w) && sides.has(l)) (h2h[w] ??= {})[l] = (h2h[w][l] ?? 0) + Number(r.times);
   }
 
   return { form, h2h };
@@ -395,23 +428,28 @@ export async function getTournament(
   userId: string,
   id: string,
 ): Promise<TournamentRecord | null> {
-  const { rows } = await pool.query(
-    `select t.*,
-            (select coalesce(json_agg(te order by te.position), '[]')
-               from public.teams te where te.tournament_id = t.id) as team_rows,
-            (select coalesce(json_agg(ts), '[]')
-               from public.team_stats ts where ts.tournament_id = t.id) as stat_rows,
-            (select coalesce(json_agg(
-                      to_jsonb(m) || jsonb_build_object('innings',
-                        (select coalesce(jsonb_agg(i), '[]')
-                           from public.innings i where i.match_id = m.id))
-                      order by m.match_order), '[]')
-               from public.matches m where m.tournament_id = t.id) as match_rows
-       from public.tournaments t
-      where t.id = $1 and t.user_id = $2`,
-    [id, userId],
-  );
-  return rows[0] ? toRecord(rows[0]) : null;
+  const [{ rows }, names] = await Promise.all([
+    pool.query(
+      `select t.*,
+              (select coalesce(json_agg(te order by te.position), '[]')
+                 from public.teams te where te.tournament_id = t.id) as team_rows,
+              (select coalesce(json_agg(ts), '[]')
+                 from public.team_stats ts where ts.tournament_id = t.id) as stat_rows,
+              (select coalesce(json_agg(
+                        to_jsonb(m) || jsonb_build_object('innings',
+                          (select coalesce(jsonb_agg(i), '[]')
+                             from public.innings i where i.match_id = m.id))
+                        order by m.match_order), '[]')
+                 from public.matches m where m.tournament_id = t.id) as match_rows
+         from public.tournaments t
+        where t.id = $1 and t.user_id = $2`,
+      [id, userId],
+    ),
+    getNames(userId),
+  ]);
+  if (!rows[0]) return null;
+  const record = toRecord(rows[0]);
+  return { ...record, state: renameState(record.state, names) };
 }
 
 // ── Writes ───────────────────────────────────────────────────────────────────

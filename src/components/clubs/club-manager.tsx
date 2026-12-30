@@ -383,7 +383,14 @@ function ClubBody({
           if (!editing) return { ok: false };
           // Renames the person everywhere (all their clubs), not just here.
           const res = await actions.renamePlayerAction(editing.personId, name);
-          return res.ok ? { ok: true } : { ok: false, error: "You already have someone with that name" };
+          if (res.ok) return { ok: true };
+          return {
+            ok: false,
+            error:
+              res.error === "claimed"
+                ? "They claimed this profile, so they choose the name"
+                : "You already have someone with that name",
+          };
         }}
       />
 

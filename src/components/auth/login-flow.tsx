@@ -8,12 +8,17 @@ import { Box, chakra, HStack, Text, VStack } from "@chakra-ui/react";
 import { type ComponentProps, type FormEvent, type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { LuChevronLeft } from "react-icons/lu";
+import { saveProfileAction } from "@/app/me/actions";
 import { sendCodeAction, type SendCodeResult } from "@/app/login/actions";
 import { BrandMark } from "@/components/brand/brand-mark";
+import { useRefreshFaces } from "@/components/people/faces";
+import { Message, TextField } from "@/components/quick-game/field";
 import { C, CreaseScreen, HEADING_FONT } from "@/components/hold-the-crease/crease-theme";
 import { BigTitle, BusyLabel, PrimaryButton } from "@/components/quick-game/kit";
 import { authClient } from "@/lib/auth-client";
 import { BRAND } from "@/lib/brand";
+import { isInvite } from "@/lib/auth-flow/safe-path";
+import { MAX_NAME } from "@/lib/names";
 
 type Step = "email" | "code" | "name" | "password";
 
@@ -74,7 +79,8 @@ export function LoginFlow({ next, needsName }: { next: string; needsName: boolea
 
   const signedIn = (name: string) => {
     writePending(null);
-    if (name) enter();
+    // An invite asks for the name itself, already filled in.
+    if (name || isInvite(next)) enter();
     else setStep("name");
   };
 
@@ -336,6 +342,7 @@ function CodeStep({
 }
 
 function NameStep({ opening, onDone }: { opening: boolean; onDone: () => void }) {
+  const refreshFaces = useRefreshFaces();
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -345,12 +352,15 @@ function NameStep({ opening, onDone }: { opening: boolean; onDone: () => void })
     if (!name.trim()) return setError("Type your name first.");
     setSaving(true);
     setError(null);
-    const { error } = await authClient
-      .updateUser({ name: name.trim() })
-      .catch(() => ({ error: { status: 0 } }));
-    if (!error) return onDone();
+    const form = new FormData();
+    form.set("name", name);
+    const saved = await saveProfileAction(form).catch(() => null);
+    if (saved?.ok) {
+      refreshFaces();
+      return onDone();
+    }
     setSaving(false);
-    setError(error.status === 0 ? NO_SIGNAL : "We couldn’t save your name. Try again.");
+    setError(saved ? "We couldn’t save your name. Try again." : NO_SIGNAL);
   };
 
   return (
@@ -365,7 +375,7 @@ function NameStep({ opening, onDone }: { opening: boolean; onDone: () => void })
         label="Your name"
         autoComplete="given-name"
         autoFocus
-        maxLength={40}
+        maxLength={MAX_NAME}
         placeholder="Your name"
         value={name}
         readOnly={saving || opening}
@@ -463,46 +473,6 @@ function PasswordStep({
 
 function Form(props: ComponentProps<typeof chakra.form>) {
   return <chakra.form noValidate display="flex" flexDirection="column" gap={5} {...props} />;
-}
-
-function TextField({
-  label,
-  error,
-  ...input
-}: { label: string; error?: string | null } & ComponentProps<typeof Input>) {
-  return (
-    <chakra.label display="flex" flexDirection="column" gap={2}>
-      <Text as="span" fontSize="14px" color={C.textMuted}>
-        {label}
-      </Text>
-      <Input
-        type="text"
-        {...input}
-        aria-invalid={!!error}
-        w="full"
-        h="58px"
-        px={4}
-        borderRadius="18px"
-        bg={C.surface}
-        borderWidth="2px"
-        borderColor={error ? C.rose : C.line}
-        color={C.text}
-        fontSize="18px"
-        outline="none"
-        _placeholder={{ color: C.roseSoft }}
-        _focusVisible={{ borderColor: C.gold }}
-      />
-      {error && <Message error={error} />}
-    </chakra.label>
-  );
-}
-
-function Message({ error, note }: { error: string | null; note?: string }) {
-  return (
-    <Text fontSize="14px" lineHeight="1.45" color={error ? C.roseSoft : C.textMuted} role={error ? "alert" : "status"}>
-      {error ?? note}
-    </Text>
-  );
 }
 
 function TextButton({ children, onClick, disabled }: { children: ReactNode; onClick: () => void; disabled?: boolean }) {
