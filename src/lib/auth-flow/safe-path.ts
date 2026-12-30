@@ -9,3 +9,6 @@ export function safePath(path: unknown): string {
     return "/";
   }
 }
+
+/** An invite to claim a player, which works before someone has a name. */
+export const isInvite = (path: string) => path.startsWith("/join/");

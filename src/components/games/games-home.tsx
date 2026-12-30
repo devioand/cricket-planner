@@ -5,7 +5,7 @@
 import { Box, chakra, HStack, Text, VStack } from "@chakra-ui/react";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { LuCalendar, } from "react-icons/lu";
+import { LuCalendar, LuUserRoundCheck } from "react-icons/lu";
 import { LeapFigure } from "@/components/brand/brand-mark";
 import { Row, ShowAll } from "@/components/cup/game-hub";
 import { C, HEADING_FONT } from "@/components/hold-the-crease/crease-theme";
@@ -27,10 +27,13 @@ const LIVE_SHOWN = 3;
 
 export function GamesHome({
   open,
+  isNew,
   wins,
   holders,
 }: {
   open: TournamentSummary[];
+  /** Nothing played or claimed yet: maybe a friend has their games. */
+  isNew: boolean;
   wins: FinishedGame[];
   holders: Partial<Record<GameId, string>>;
 }) {
@@ -58,6 +61,10 @@ export function GamesHome({
             <LeapFigure />
           </Svg>
         </HStack>
+
+        {isNew && (
+          <Row href="/me" icon={<LuUserRoundCheck size={22} />} title="Played with friends before?" detail="Get the games they saved for you" />
+        )}
 
         {live.length > 0 && (
           <Section title="Carry on">

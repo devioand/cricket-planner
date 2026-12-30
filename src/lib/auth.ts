@@ -47,8 +47,10 @@ export const auth = betterAuth({
     },
   },
 
-  // Codes are only sent by the login action, which limits and reports them.
   disabledPaths: [
+    // Names and photos are saved by our own actions, which check them.
+    "/update-user",
+    // Codes are only sent by the login action, which limits and reports them.
     "/email-otp/send-verification-otp",
     "/email-otp/check-verification-otp",
     "/email-otp/verify-email",

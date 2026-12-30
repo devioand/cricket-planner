@@ -2,6 +2,9 @@
 // scoped to a userId so a user can only ever touch their own clubs/players.
 
 import { pool } from "@/lib/db";
+import { playerKey } from "@/lib/hold-the-crease/records";
+import { shownName } from "@/lib/names";
+import { getNames } from "./names";
 
 export interface ClubPlayer {
   /** Membership id (a club_players row) — used to remove them from THIS club. */
@@ -148,6 +151,8 @@ export async function addPlayer(
   clubId: string,
   name: string,
 ): Promise<AddResult> {
+  // An older spelling of someone who claimed their profile still means them.
+  const shown = shownName(await getNames(userId), name.trim());
   // Naming the row on conflict changes nothing, but makes it come back.
   const { rows } = await pool.query(
     `with club as (
@@ -165,7 +170,7 @@ export async function addPlayer(
        returning id
      )
      select club.id as club, (select id from member) as member from club`,
-    [clubId, userId, name.trim()],
+    [clubId, userId, shown],
   );
   if (rows.length === 0) return { ok: false, error: "not_found" };
   if (!rows[0].member) return { ok: false, error: "duplicate" };
@@ -174,19 +179,22 @@ export async function addPlayer(
 
 /**
  * Rename a person the user owns. Because a person is one shared identity, this
- * renames them in EVERY club they belong to. `personId` is a people.id.
+ * renames them in EVERY club they belong to. `personId` is a people.id. Someone
+ * who claimed their profile chooses their own name.
  */
 export async function renamePlayer(
   userId: string,
   personId: string,
   name: string,
-): Promise<{ ok: boolean; error?: "duplicate" }> {
+): Promise<{ ok: boolean; error?: "duplicate" | "claimed" }> {
+  if ((await getNames(userId)).has(playerKey(name))) return { ok: false, error: "duplicate" };
   try {
     const res = await pool.query(
-      `update public.people set name = $1 where id = $2 and user_id = $3`,
+      `update public.people set name = $1
+        where id = $2 and user_id = $3 and claimed_by is null`,
       [name.trim(), personId, userId],
     );
-    return { ok: (res.rowCount ?? 0) > 0 };
+    return (res.rowCount ?? 0) > 0 ? { ok: true } : { ok: false, error: "claimed" };
   } catch (e) {
     if ((e as { code?: string }).code === "23505") return { ok: false, error: "duplicate" };
     throw e;

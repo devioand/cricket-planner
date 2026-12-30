@@ -16,10 +16,10 @@ import { Button } from "@/components/ui/button";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { BrandLogo } from "@/components/brand/brand-mark";
-import { LuLogOut } from "react-icons/lu";
+import { LuLogOut, LuUserRound } from "react-icons/lu";
 import { toaster } from "@/components/ui/toaster";
 import { authClient } from "@/lib/auth-client";
-import { isNavItemActive, isGame, NAV_ITEMS, useHydratedSession } from "./nav-items";
+import { isFullScreen, isNavItemActive, NAV_ITEMS, useHydratedSession } from "./nav-items";
 
 export function Header() {
   const pathname = usePathname();
@@ -29,8 +29,7 @@ export function Header() {
 
   const isAuthed = !!session;
 
-  // Games and login are full screen, with their own bars.
-  if (isGame(pathname) || pathname === "/login") return null;
+  if (isFullScreen(pathname)) return null;
 
   const handleSignOut = () =>
     startLeaving(async () => {
@@ -134,6 +133,10 @@ export function Header() {
                         </Text>
                       </Box>
                       <Menu.Separator />
+                      <Menu.Item value="profile" onClick={() => router.push("/me")}>
+                        <LuUserRound />
+                        <Box flex="1">Your profile</Box>
+                      </Menu.Item>
                       <Menu.Item
                         value="signout"
                         onClick={handleSignOut}

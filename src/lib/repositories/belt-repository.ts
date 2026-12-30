@@ -5,29 +5,36 @@ import { pool } from "@/lib/db";
 import { parseSession } from "@/lib/hold-the-belt/parse";
 import { finishedAt } from "@/lib/hold-the-belt/records";
 import type { BeltSession } from "@/lib/hold-the-belt/types";
+import { renameBelt } from "@/lib/names";
+import { getNames } from "./names";
 
 /** Newest first. Rows that no longer validate are skipped, never thrown. */
 export async function listBeltGames(userId: string): Promise<BeltSession[]> {
-  const { rows } = await pool.query(
-    `select session from public.belt_games
-      where user_id = $1
-      order by finished_at desc`,
-    [userId],
-  );
+  const [{ rows }, names] = await Promise.all([
+    pool.query(
+      `select session from public.belt_games
+        where user_id = $1
+        order by finished_at desc`,
+      [userId],
+    ),
+    getNames(userId),
+  ]);
   return rows
     .map((r) => parseSession(r.session))
-    .filter((s): s is BeltSession => s !== null);
+    .filter((s): s is BeltSession => s !== null)
+    .map((s) => renameBelt(s, names));
 }
 
 export async function getBeltGame(
   userId: string,
   id: string,
 ): Promise<BeltSession | null> {
-  const { rows } = await pool.query(
-    `select session from public.belt_games where id = $1 and user_id = $2`,
-    [id, userId],
-  );
-  return rows[0] ? parseSession(rows[0].session) : null;
+  const [{ rows }, names] = await Promise.all([
+    pool.query(`select session from public.belt_games where id = $1 and user_id = $2`, [id, userId]),
+    getNames(userId),
+  ]);
+  const session = rows[0] ? parseSession(rows[0].session) : null;
+  return session && renameBelt(session, names);
 }
 
 /** Idempotent. Returns false if the id already belongs to another account. */

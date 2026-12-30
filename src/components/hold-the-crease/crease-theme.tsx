@@ -5,8 +5,9 @@
 // reads the same for everyone at the ground. Hexes mirror components/theme.ts
 // (brand.* and gold.*) and the share-card palette.
 
-import { Box, type BoxProps, Text } from "@chakra-ui/react";
-import type { ReactNode } from "react";
+import { Box, type BoxProps, Image, Text } from "@chakra-ui/react";
+import { type ReactNode, useState } from "react";
+import { usePhoto } from "@/components/people/faces";
 
 export const C = {
   ground: "#2B0B13", // brand.950
@@ -89,19 +90,28 @@ export function CreaseFooter({
   );
 }
 
+/** A player: their photo if they have one, otherwise two letters. */
 export function Initials({
   name,
   fill,
   size = 44,
   ring,
+  photo,
 }: {
   name: string;
   fill: string;
   size?: number;
   ring?: boolean;
+  /** Overrides the photo known for this name. */
+  photo?: string | null;
 }) {
+  const known = usePhoto(name);
+  const src = photo === undefined ? known : photo;
+  const [broken, setBroken] = useState<string | null>(null);
   return (
     <Box
+      position="relative"
+      overflow="hidden"
       w={`${size}px`}
       h={`${size}px`}
       flexShrink={0}
@@ -118,6 +128,9 @@ export function Initials({
       aria-hidden="true"
     >
       {name.slice(0, 2).toUpperCase()}
+      {src && src !== broken && (
+        <Image src={src} alt="" position="absolute" inset={0} w="full" h="full" objectFit="cover" onError={() => setBroken(src)} />
+      )}
     </Box>
   );
 }

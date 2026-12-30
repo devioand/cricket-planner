@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { LoginFlow } from "@/components/auth/login-flow";
-import { safePath } from "@/lib/auth-flow/safe-path";
+import { isInvite, safePath } from "@/lib/auth-flow/safe-path";
 import { getSession } from "@/lib/session";
 
 export default async function LoginPage({
@@ -10,6 +10,6 @@ export default async function LoginPage({
 }) {
   const [params, session] = await Promise.all([searchParams, getSession()]);
   const next = safePath(params.redirect);
-  if (session?.user.name) redirect(next);
+  if (session && (session.user.name || isInvite(next))) redirect(next);
   return <LoginFlow next={next} needsName={!!session} />;
 }

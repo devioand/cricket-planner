@@ -27,13 +27,17 @@ export const NAV_ITEMS: NavItem[] = [
  */
 export const BOTTOM_NAV_HEIGHT = "calc(60px + env(safe-area-inset-bottom))";
 
+/** Pages that take the whole screen, with their own bars or none. */
+export const isFullScreen = (pathname: string) =>
+  isGame(pathname) || pathname === "/login" || pathname.startsWith("/join/");
+
 /** Every game is full screen, with its own bars. */
 export const isGame = (pathname: string) => /^\/(cup|score|crease|belt)(\/|$)/.test(pathname);
 
 /** A tab is active on its own route and any nested route beneath it. */
 export function isNavItemActive(pathname: string, href: string) {
-  // Saved names and clubs are part of People.
-  if (href === "/people" && pathname === "/club") return true;
+  // Your profile, saved names and clubs are part of People.
+  if (href === "/people" && (pathname === "/club" || pathname === "/me")) return true;
   return pathname === href || pathname.startsWith(href + "/");
 }
 
@@ -57,7 +61,6 @@ export function useNavVisible() {
   const pathname = usePathname();
   const { data: session, isPending } = useHydratedSession();
 
-  if (isGame(pathname)) return false;
-  if (pathname === "/login") return false;
+  if (isFullScreen(pathname)) return false;
   return !isPending && !!session;
 }
